@@ -1,7 +1,7 @@
 // The stand's data: neutral agents and their profiles in the shape of the core's GET /api/profile (own/core 78de0e08d):
 // src is the whole item with its continuation lines, h = sha1(src.strip()), pin may come from a 📌 section heading without
 // 📌 in the line, ts only from CLAUDE.ages.json (some lines have none). writer — 150 items: 📌 lines, a 📌 section, items
-// of two lines, the owner's mN/qN in some lines, lines that mention an eval (the screen must not guess from that);
+// of two lines, the owner's mN/qN in some lines, lines that mention an eval (their correction goes to agent-dev);
 // designer, planner, hub-dev, agent-dev — short; editor — no file: 200 with kb 0, cap null, no items; analyst — the core
 // answers 404 {error, agent}. Used by the page (sessions) and by run.mjs (the /api/profile answers).
 const PHRASES = [

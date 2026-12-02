@@ -1,9 +1,10 @@
 // Principles: the screen's markup from its props, no side effects. The profile is shown as it is, item by item under its
 // sections, with 📌, the date and the source (the owner's mN/qN written in the line); a line agent-dev has retold shows the
-// retelling with the line under it. The only actions are «Сказать агенту» (to agent-dev, one warning above the text; a 📌
-// line asks once more), «Пересказать изменённые» at its price, search and «Обновить».
+// retelling with the line under it. The only actions are «Сказать агенту» (to the agent itself; a 📌 or eval line to
+// agent-dev, its warning above the text; a 📌 line asks once more), «Пересказать изменённые» at its price, search and
+// «Обновить».
 import { ICONS } from "./icons.js";
-import { AGENT_DEV, WARN, dateLabel, display, isPinned, matches, plural, sections, sourcesOf } from "./model.js";
+import { dateLabel, display, isPinned, matches, plural, sections, sourcesOf, viaAgentDev, warnOf } from "./model.js";
 
 export const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 export const ic = (n, cls) => {
@@ -57,9 +58,9 @@ const busy = (ph) => ph === "sending" || ph === "checking" || ph === "slow";
 // the form of a word to the agent: one warning above the text, the text, the state; a 📌 line asks «Точно отправить» once
 function fixForm(p, key, item) {
   const f = p.forms[key], ph = f.phase || "", armed = !!f.armed && !!item && isPinned(item);
-  const lead = item ? "Что сказать агенту про эту строку" : `Что сказать ${esc(p.agent)}`;
+  const lead = item ? "Что сказать агенту про эту строку" : `Что сказать ${esc(p.agent)}`, via = !!viaAgentDev(item);
   return `<div class="pr-fix" data-key="${esc(key)}">
-    <p class="pr-warn" role="note">${ic("info")}<span>${esc(WARN)}</span></p>
+    <p class="pr-warn${via ? " via" : ""}" role="note">${ic(via ? "pin" : "info")}<span>${esc(warnOf(item))}</span></p>
     <label class="pr-lbl" for="pr-t-${esc(key)}">${lead}</label>
     <textarea id="pr-t-${esc(key)}" data-key="${esc(key)}" rows="3" ${busy(ph) ? "readonly" : ""}
       placeholder="${item ? "Например: короче, без примера" : "Например: добавь правило про сроки"}">${esc(f.text)}</textarea>
@@ -105,7 +106,7 @@ function top(p) {
           ${rts.length && busy(rph) ? 'aria-busy="true" disabled' : ""}>Пересказать изменённые: ${n}, ${esc(p.cost.label)}</button>` : ""}
       ${ok ? `<button class="pr-btn pri" type="button" id="pr-fix-all" data-act="fix-open" data-key="${esc(all)}" ${p.forms[all] ? "disabled" : ""}>Сказать агенту</button>` : ""}
     </div>
-    ${ok ? `<p class="pr-cap top">Экран только показывает профиль. Что скажешь агенту, получит agent-dev и внесёт по правилам агента. ${p.changed
+    ${ok ? `<p class="pr-cap top">Экран только показывает профиль. Что скажешь агенту, получит он сам и внесёт по своим правилам; закреплённое (📌) и правила с эвалами правит agent-dev с перепрогоном эвала. ${p.changed
       ? `Пересказ по кнопке: только ${n} без пересказа, ${esc(p.cost.tokensLabel)}, ${esc(p.cost.label)}.` : v.items.length && v.items.every((x) => p.digests.has(x.h)) ? "Пересказ есть у всех строк." : ""}</p>` : ""}
     ${p.done[all] ? sentNote(p.done[all]) : ""}
     ${rph ? `<span class="pr-fix-st${rph === "offline" || rph === "error" ? " alert" : ""}" role="status">${STATUS[rph] ? STATUS[rph]() : ""}</span>` : ""}
@@ -120,7 +121,7 @@ export function view(p) {
   const v = p.view;
   let body = loadState(p);
   if (!body) {
-    if (v.load === "empty") body = `<div class="pr-empty" id="pr-empty"><b>В профиле ${esc(p.agent)} пусто</b><p>Скажи агенту первое правило: его внесёт agent-dev.</p></div>`;
+    if (v.load === "empty") body = `<div class="pr-empty" id="pr-empty"><b>В профиле ${esc(p.agent)} пусто</b><p>Скажи агенту первое правило: он внесёт его сам.</p></div>`;
     else {
       const hits = v.items.filter((it) => matches(it, p.q, p.digests.get(it.h)));
       body = hits.length ? `<div class="pr-list" id="pr-profile">${sections(hits).map((s) => `<section class="pr-sec">

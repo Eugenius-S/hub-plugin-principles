@@ -184,7 +184,7 @@ test("5b no answer at all: after 20 s «Хаб не ответил», «Повт
 });
 
 // ---- «Сказать агенту» ----------------------------------------------------------------------------------------------
-test("6 «Сказать агенту» on a plain line: the warning above the field, to agent-dev, the owner's word, the text and the line", async () => {
+test("6 «Сказать агенту» on a plain line: to the agent itself, the owner's word, by its own rules; no agent-dev on the screen", async () => {
   const { ctx, page } = await open("writer");
   eq((await text(page, `${line(PLAIN)} [data-act="fix-open"]`)).trim(), "Сказать агенту", "the button");
   const ta = await openFix(page, PLAIN);
@@ -193,17 +193,38 @@ test("6 «Сказать агенту» on a plain line: the warning above the f
   ok(await page.evaluate((f) => { const w = document.querySelector(`${f} .pr-warn`), t = document.querySelector(`${f} textarea`);
     return !!(w.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING); }, form), "the warning is above the field");
   ok(!(await has(page, `${form} .pr-guard`)), "no 📌 question on a plain line");
+  ok(!(await text(page, form)).includes("agent-dev"), `no agent-dev in the plain form: ${await text(page, form)}`);
+  ok(!(await text(page, "#pr-top .pr-cap")).includes("получит agent-dev"), "the caption does not promise agent-dev");
   await ta.fill("Короче: одна фраза");
   await page.click(`[data-act="fix-send"][data-key="${key(PLAIN.h)}"]`);
   await sentOn(page, PLAIN);
   const m = await msgs(page);
   eq(m.length, 1, "one message");
-  eq(m[0].session, AGENT_DEV, "to agent-dev, never to the agent itself");
+  eq(m[0].session, "writer", "to the agent itself, not to agent-dev");
   eq(m[0].action, true, "as the owner's word");
   eq(m[0].text, fixText("writer", "Короче: одна фраза", PLAIN), "the text");
-  ok(m[0].text.startsWith("Поправка владельца к профилю writer: Короче: одна фраза; строка: - "), m[0].text);
+  ok(m[0].text.startsWith("Поправка владельца к твоему профилю: Короче: одна фраза; строка: - "), m[0].text);
+  ok(m[0].text.endsWith("Внеси по своим правилам"), m[0].text);
   ok(!(await has(page, `textarea[data-key="${key(PLAIN.h)}"]`)), "the form closes");
-  ok((await text(page, `${line(PLAIN)} .pr-sent`)).includes("agent-dev"), "«Ушло agent-dev»");
+  eq((await text(page, `${line(PLAIN)} .pr-sent`)).trim(), "Ушло writer", "«Ушло writer»");
+  clean(page);
+  await ctx.close();
+});
+
+test("6b an eval line: the warning names agent-dev and a rerun of the eval, one press sends it to agent-dev with the mark", async () => {
+  const { ctx, page } = await open("writer");
+  await openFix(page, EVAL);
+  const form = `.pr-fix[data-key="${key(EVAL.h)}"]`;
+  eq((await text(page, `${form} .pr-warn`)).trim(), "Правило ставилось эвалом: правка через agent-dev с перепрогоном эвала.", "the eval warning");
+  ok(await has(page, `${form} .pr-warn.via`), "the warning stands out");
+  await page.fill(`${form} textarea`, "Поправь срок");
+  await page.click(`[data-act="fix-send"][data-key="${key(EVAL.h)}"]`);
+  await sentOn(page, EVAL);
+  const m = await msgs(page);
+  eq(m.map((x) => [x.session, x.action]), [[AGENT_DEV, true]], "one message to agent-dev, the owner's word");
+  eq(m[0].text, fixText("writer", "Поправь срок", EVAL), "the text");
+  ok(m[0].text.includes("Правило ставилось эвалом: внеси с перепрогоном эвала"), m[0].text);
+  eq((await text(page, `${line(EVAL)} .pr-sent`)).trim(), "Ушло agent-dev", "«Ушло agent-dev»");
   clean(page);
   await ctx.close();
 });
@@ -213,6 +234,7 @@ test("7 a 📌 line: the first press warns and turns the button into «Точн�
   const ta = await openFix(page, PIN);
   const send = `[data-act="fix-send"][data-key="${key(PIN.h)}"]`, form = `.pr-fix[data-key="${key(PIN.h)}"]`;
   ok(!(await has(page, `${form} .pr-guard`)), "no question before the first press");
+  eq((await text(page, `${form} .pr-warn`)).trim(), "Правило закреплено (📌): правка через agent-dev с перепрогоном эвала.", "the 📌 warning on the screen");
   await ta.fill("Поправь срок");
   await page.dblclick(send);                                   // a double click is not a confirmation
   await sleep(700);
@@ -229,34 +251,39 @@ test("7 a 📌 line: the first press warns and turns the button into «Точн�
   await ctx.close();
 });
 
-test("7b a line pinned by its heading asks too; a line that mentions an eval is a plain one, no label", async () => {
+test("7b a line pinned by its heading warns and asks too, to agent-dev; no labels or own undo on lines", async () => {
   const { ctx, page } = await open("writer");
-  await suggest(page, SECPIN, "Срок");
+  await openFix(page, SECPIN);
+  ok((await text(page, `.pr-fix[data-key="${key(SECPIN.h)}"] .pr-warn`)).includes("закреплено (📌)"), "the 📌 warning");
+  await page.fill(`textarea[data-key="${key(SECPIN.h)}"]`, "Срок");
+  await page.click(`[data-act="fix-send"][data-key="${key(SECPIN.h)}"]`);
   await page.waitForSelector(`.pr-fix[data-key="${key(SECPIN.h)}"] .pr-guard`);
   eq((await msgs(page)).length, 0, "the first press sent nothing");
   await sleep(700);
   await page.click(`[data-act="fix-send"][data-key="${key(SECPIN.h)}"]`);
   await sentOn(page, SECPIN);
-  await suggest(page, EVAL, "Поправь срок");
-  await sentOn(page, EVAL);
   ok(!(await has(page, ".pr-it .pr-badge")), "no «эвал» or «проверено» labels on lines");
   const m = await msgs(page);
-  eq(m.map((x) => x.session), [AGENT_DEV, AGENT_DEV], "both to agent-dev");
-  eq(m[1].text, fixText("writer", "Поправь срок", EVAL), "the eval line sent with one press");
+  eq(m.map((x) => [x.session, x.text]), [[AGENT_DEV, fixText("writer", "Срок", SECPIN)]], "to agent-dev with the mark");
+  ok(m[0].text.includes("Правило закреплено (📌)"), m[0].text);
   ok(!(await has(page, "[data-act='undo'], [data-act='remove'], [data-act='dedupe']")), "no own undo, strike-out or dedupe buttons");
   clean(page);
   await ctx.close();
 });
 
-test("8 the general «Сказать агенту»: the whole profile, no line, to agent-dev", async () => {
+test("8 the general «Сказать агенту»: the whole profile, no line, to the agent itself", async () => {
   const { ctx, page } = await open("writer");
   eq((await text(page, "#pr-fix-all")).trim(), "Сказать агенту", "the button");
-  await suggest(page, null, "Добавь правило про сроки");
+  await openFix(page, null);
+  ok(!(await text(page, `.pr-fix[data-key="${key("all")}"]`)).includes("agent-dev"), "no agent-dev in the general form");
+  await page.fill(`textarea[data-key="${key("all")}"]`, "Добавь правило про сроки");
+  await page.click(`[data-act="fix-send"][data-key="${key("all")}"]`);
   await page.waitForSelector("#pr-top .pr-sent");
   const m = await msgs(page);
   eq(m.length, 1, "one message");
-  eq(m[0].session, AGENT_DEV, "to agent-dev");
-  eq(m[0].text, "Поправка владельца к профилю writer: Добавь правило про сроки", "no line in the text");
+  eq([m[0].session, m[0].action], ["writer", true], "to the agent, the owner's word");
+  eq(m[0].text, "Поправка владельца к твоему профилю: Добавь правило про сроки. Внеси по своим правилам", "no line in the text");
+  eq((await text(page, "#pr-top .pr-sent")).trim(), "Ушло writer", "«Ушло writer»");
   clean(page);
   await ctx.close();
 });
@@ -525,7 +552,8 @@ test("21 an agent without a file (200, kb 0, cap null): «пусто», no retel
   await page.click(`[data-act="fix-send"][data-key="${key("all", "editor")}"]`);
   await page.waitForSelector("#pr-top .pr-sent");
   const m = await msgs(page);
-  eq([m[0].session, m[0].text], [AGENT_DEV, "Поправка владельца к профилю editor: Заведи раздел Профиль"], "to agent-dev, the text");
+  eq([m[0].session, m[0].text], ["editor", "Поправка владельца к твоему профилю: Заведи раздел Профиль. Внеси по своим правилам"], "to the agent, the text");
+  ok(!(await text(page, "#pr-empty")).includes("agent-dev"), "the empty note does not promise agent-dev");
   await ctx.close();
 });
 
@@ -577,6 +605,11 @@ test("S snapshots 1440 and 390", async () => {
     await page.locator(`.pr-fix[data-key="${key(PLAIN.h)}"]`).scrollIntoViewIfNeeded();
     await page.screenshot({ path: path.join(shots, `fix-${tag}.png`) });
     await page.click(`[data-act="fix-cancel"][data-key="${key(PLAIN.h)}"]`);
+    const ev = await openFix(page, EVAL);
+    await ev.fill("Срок называть только после проверки");
+    await page.locator(`.pr-fix[data-key="${key(EVAL.h)}"]`).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: path.join(shots, `fix-eval-${tag}.png`) });
+    await page.click(`[data-act="fix-cancel"][data-key="${key(EVAL.h)}"]`);
     await suggest(page, PIN, "Срок не обещать без слова владельца, даже если просят");
     await page.waitForSelector(`.pr-fix[data-key="${key(PIN.h)}"] .pr-guard`);
     await page.locator(`.pr-fix[data-key="${key(PIN.h)}"]`).scrollIntoViewIfNeeded();

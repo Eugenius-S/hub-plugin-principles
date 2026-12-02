@@ -1,12 +1,13 @@
 // Principles: the data side, no page. The core gives an agent's profile item by item (GET /api/profile); the screen shows
-// it as it is and sends the owner's word to agent-dev, which keeps the agents' principles: the agent's change goes through
-// it by the agent's own rules. Nothing here writes a profile: an undo, a duplicate or a contradiction is one more word.
-// A retelling is agent-dev's too and only of the lines that changed: it posts it to the plugin channel by line hash.
+// it as it is and sends the owner's word as a correction: to the agent itself, which changes its profile by its own rules,
+// or, for a pinned (📌) line or one an eval set, to agent-dev, which changes it with a rerun of the eval. Nothing here
+// writes a profile: an undo, a duplicate or a contradiction is one more word. A retelling is agent-dev's and only of the
+// lines that changed: it posts it to the plugin channel by line hash.
 
 export const AGENT_DEV = "agent-dev";
 export const CHANNEL = "principles";
 export const NO_SECTION = "Без раздела";
-export const WARN = "Правку вносит агент по своим правилам через agent-dev. Закреплённое (📌) и правила с эвалами меняются только с перепрогоном.";
+export const WARN = "Поправку получит сам агент и внесёт по своим правилам.";
 
 const isObj = (x) => x && typeof x === "object" && !Array.isArray(x);
 const str = (v) => (typeof v === "string" ? v : "");
@@ -50,9 +51,24 @@ export function sections(items) {
 // the source of a line: the owner's message (mN) or card (qN) numbers written in it; nothing else is guessed from the text
 export const sourcesOf = (src) => [...new Set(String(src || "").match(/(?<![\p{L}\p{N}_/])[mq]\d{4,}(?![\p{L}\p{N}_])/gu) || [])];
 
+// Who takes a correction. A plain one (a line, or the whole profile) goes to the agent itself: it changes its profile by its
+// own rules. A pinned line (📌) or one an eval set (the line says «eval»/«эвал») goes to agent-dev, which changes it with a
+// rerun of the eval. "pin", "eval", "both" or "" (the agent's own).
+const EVAL_RE = /eval|эвал/i;
+export function viaAgentDev(item) {
+  if (!item) return "";
+  const pin = isPinned(item), ev = EVAL_RE.test(String(item.src || ""));
+  return pin && ev ? "both" : pin ? "pin" : ev ? "eval" : "";
+}
+export const routeOf = (agent, item) => (viaAgentDev(item) ? AGENT_DEV : agent);
+const WHY = { pin: "Правило закреплено (📌)", eval: "Правило ставилось эвалом", both: "Правило закреплено (📌) и ставилось эвалом" };
+// the warning above the field: the agent's own rules, or why this line goes through agent-dev
+export const warnOf = (item) => { const v = viaAgentDev(item); return v ? `${WHY[v]}: правка через agent-dev с перепрогоном эвала.` : WARN; };
+
 export function fixText(agent, text, item) {
-  const t = String(text || "").trim();
-  return `Поправка владельца к профилю ${agent}: ${t}` + (item ? `; строка: ${String(item.src || "").trim()}` : "");
+  const t = String(text || "").trim(), line = item ? `; строка: ${String(item.src || "").trim()}` : "", v = viaAgentDev(item);
+  if (v) return `Поправка владельца к профилю ${agent}: ${t}${line}. ${WHY[v]}: внеси с перепрогоном эвала по правилам агента`;
+  return `Поправка владельца к твоему профилю: ${t}${line}. Внеси по своим правилам`;
 }
 
 // ---- the retelling: agent-dev posts {kind:"digest", agent, items:[{h, group, text}]} to the channel ------------------

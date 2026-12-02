@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   AGENT_DEV, CHANNEL, WARN, changedLines, classify, dateLabel, digestsOf, display, fixText, isPinned, kbOf, matches, plural,
-  retellBatches, retellCost, sections, sourcesOf, trusted,
+  retellBatches, retellCost, routeOf, sections, sourcesOf, trusted, viaAgentDev, warnOf,
 } from "../model.js";
 
 const it = (h, sec, src, extra = {}) => ({ h, sec, pin: false, src, ts: 1764000000, ...extra });
@@ -61,13 +61,39 @@ test("sourcesOf: the owner's message and card numbers from the line's text, noth
   assert.deepEqual(sourcesOf("- m1 m12 m123456"), ["m123456"]);
 });
 
-test("fixText: every correction goes to agent-dev as the agent, the owner's text and the line", () => {
+test("viaAgentDev: a pinned line or one an eval set goes through agent-dev; any other line and no line go to the agent", () => {
   assert.equal(AGENT_DEV, "agent-dev");
-  assert.equal(fixText("writer", "  короче  ", it("a", "S", "- 📌 Пишет коротко", { pin: true })),
-    "Поправка владельца к профилю writer: короче; строка: - 📌 Пишет коротко");
-  assert.equal(fixText("writer", "добавь правило про сроки"), "Поправка владельца к профилю writer: добавь правило про сроки");
-  assert.match(WARN, /agent-dev/);
-  assert.match(WARN, /перепрогон/);
+  assert.equal(viaAgentDev(it("a", "S", "- 📌 Пишет коротко", { pin: true })), "pin");
+  assert.equal(viaAgentDev(it("a", "📌 Главное", "- Пишет коротко", { pin: true })), "pin");   // pinned by its heading
+  assert.equal(viaAgentDev(it("a", "S", "- Пишет коротко, правило ставилось эвалом")), "eval");
+  assert.equal(viaAgentDev(it("a", "S", "- Проверено Eval-набором writer")), "eval");
+  assert.equal(viaAgentDev(it("a", "S", "- 📌 Эвалы держат тон")), "both");
+  assert.equal(viaAgentDev(it("a", "S", "- Пишет коротко")), "");
+  assert.equal(viaAgentDev(null), "");
+  assert.equal(routeOf("writer", it("a", "S", "- Пишет коротко")), "writer");
+  assert.equal(routeOf("writer", null), "writer");
+  assert.equal(routeOf("writer", it("a", "S", "- 📌 Пишет коротко", { pin: true })), AGENT_DEV);
+  assert.equal(routeOf("writer", it("a", "S", "- по эвалу")), AGENT_DEV);
+});
+
+test("fixText: a plain correction is the owner's word to the agent itself, by its own rules, no agent-dev", () => {
+  assert.equal(fixText("writer", "  короче  ", it("a", "S", "- Пишет коротко")),
+    "Поправка владельца к твоему профилю: короче; строка: - Пишет коротко. Внеси по своим правилам");
+  assert.equal(fixText("writer", "добавь правило про сроки"), "Поправка владельца к твоему профилю: добавь правило про сроки. Внеси по своим правилам");
+  for (const t of [fixText("writer", "x"), fixText("writer", "x", it("a", "S", "- y")), WARN]) assert.doesNotMatch(t, /agent-dev/);
+  assert.match(WARN, /по своим правилам/);
+});
+
+test("fixText: a pinned or eval line goes to agent-dev with the mark and a rerun of the eval", () => {
+  const pin = fixText("writer", "короче", it("a", "S", "- 📌 Пишет коротко", { pin: true }));
+  assert.equal(pin, "Поправка владельца к профилю writer: короче; строка: - 📌 Пишет коротко. " +
+    "Правило закреплено (📌): внеси с перепрогоном эвала по правилам агента");
+  assert.match(fixText("writer", "короче", it("a", "S", "- правило ставилось эвалом")), /Правило ставилось эвалом: внеси с перепрогоном эвала/);
+  assert.match(fixText("writer", "короче", it("a", "S", "- 📌 эвал")), /Правило закреплено \(📌\) и ставилось эвалом/);
+  assert.equal(warnOf(it("a", "S", "- 📌 x", { pin: true })), "Правило закреплено (📌): правка через agent-dev с перепрогоном эвала.");
+  assert.equal(warnOf(it("a", "S", "- по эвалу")), "Правило ставилось эвалом: правка через agent-dev с перепрогоном эвала.");
+  assert.equal(warnOf(it("a", "S", "- просто")), WARN);
+  assert.equal(warnOf(null), WARN);
 });
 
 test("trusted: only agent-dev and its executors write retellings", () => {

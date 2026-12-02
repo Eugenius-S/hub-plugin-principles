@@ -1,33 +1,45 @@
 # Principles
 
 A hub plugin: the screen of an agent's principles. The owner reads the agent's profile (its `CLAUDE.md`) item by item,
-as it is, and tells the agent a correction. The screen never edits a file: every correction goes to agent-dev, which
-keeps the agents' principles and changes the profile by the agent's own rules.
+as it is, and tells the agent a correction. The screen never edits a file: a correction goes to the agent itself, which
+changes its profile by its own rules; only a pinned (📌) line or a line an eval set goes to agent-dev, which changes it
+with a rerun of the eval.
 
 - The screen: `#/x/principles?agent=<name>`, tabs of all agents on top; the way in is the «Принципы» button in the header
   of an agent's session (slot `session.header`, sessions with role `agent` only). Off the screen the plugin does nothing
   else: no requests, no IndexedDB.
 - The profile is read only when the screen opens, on switching to an agent and on «Обновить». No polling.
 - Each item shows as it is in the profile, by section: 📌 when it is pinned (in the line or by its section heading), its
-  date, and its source, the owner's message or card numbers (`m…`, `q…`) written in the line. Nothing else is guessed
-  from the text: no eval or test labels.
-- No undo, no duplicate removal, no «apply»: a contradiction or a duplicate is one more word to agent-dev.
+  date, and its source, the owner's message or card numbers (`m…`, `q…`) written in the line. Nothing else is shown
+  from the text: no eval or test labels on lines.
+- No undo, no duplicate removal, no «apply»: a contradiction or a duplicate is one more word to the agent.
 - No `run`, no skills, no network of its own: the page talks only to its own hub through the Plugin API.
 
 ## «Сказать агенту»
 
-On a line and for the whole profile. One warning sits above the field: «Правку вносит агент по своим правилам через
-agent-dev. Закреплённое (📌) и правила с эвалами меняются только с перепрогоном.»
+On a line and for the whole profile. The message is the owner's word (`hub.send`, `action: true`); it never goes to
+hub-dev. Who gets it depends on the line:
 
-The correction goes to agent-dev (`hub.send`, `action: true`), never to the agent itself or to hub-dev:
+- A plain line and the whole profile: the agent itself. The warning above the field: «Поправку получит сам агент и внесёт
+  по своим правилам.»
 
-```
-Поправка владельца к профилю <agent>: <the owner's text>; строка: <the item as it is>
-```
+  ```
+  Поправка владельца к твоему профилю: <the owner's text>; строка: <the item as it is>. Внеси по своим правилам
+  ```
+
+  Without a line there is no «; строка: …».
+- A pinned line (📌 in the line or in its section heading) or a line an eval set (its text has «eval» or «эвал», any
+  case): agent-dev. The warning above the field says why, for example «Правило закреплено (📌): правка через agent-dev с
+  перепрогоном эвала.» or «Правило ставилось эвалом: …»; the message carries the same mark:
+
+  ```
+  Поправка владельца к профилю <agent>: <the owner's text>; строка: <the item>. Правило закреплено (📌): внеси с перепрогоном эвала по правилам агента
+  ```
 
 On a 📌 line the first press of «Отправить» shows «Строка закреплена (📌): agent-dev поменяет её только с перепрогоном.
 Точно отправить?» and turns the button into «Точно отправить»; the second press sends. A press within 600 ms of the first
-is ignored, so a double click never confirms. The confirmation is not kept: after a reload it is asked again.
+is ignored, so a double click never confirms. The confirmation is not kept: after a reload it is asked again. An eval line
+without 📌 sends with one press.
 
 The text is kept in IndexedDB (`hub-principles-v2`) per form (`<agent>:<h>`, `<agent>:all`) from the first key until the
 core gives the message an id: a reload, a closed tab or a lost network loses nothing. A retry reuses the same
@@ -79,8 +91,9 @@ sha1, pinned sections, items of two lines, an agent without a file, an unknown o
 own Chromium (`PW_CORE=<path to playwright-core>`), the hub package for the tokens (`HUB_CODE`, by default the
 installed one), and `SHOTS=<folder>` for snapshots at 1440 and 390. `THEME=clean` runs the same stand under the hub's
 Clean theme; run the suite in both. It covers: viewing (sections, 📌, dates, sources, items of two lines), a missing
-agent, an old hub, load errors and a slow or silent hub, «Сказать агенту» on a line and for the whole profile, the two
-presses on 📌 and a double click there, the retelling (the price, batches by `h`, trusted and untrusted posts, a reload,
+agent, an old hub, load errors and a slow or silent hub, «Сказать агенту» on a line and for the whole profile (to the
+agent itself, no agent-dev in its texts), a 📌 line and an eval line (to agent-dev, their warning), the two presses on 📌
+and a double click there, the retelling (the price, batches by `h`, trusted and untrusted posts, a reload,
 a refusal), a reload mid-typing and a new tab, a double click, a slow answer, offline at send and mid-send, answer 500, a
 refusal, a tab closed mid-send, one `/api/profile` per opening over 60 s, nothing off the screen, search, an empty
 profile, a long line without spaces, a 390 px phone, and the header button.

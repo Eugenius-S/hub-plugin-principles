@@ -1,11 +1,12 @@
 // Principles: the screen of an agent's profile (#/x/principles?agent=<name>). It reads the profile from the core
 // (GET /api/profile) only when the screen opens and on «Обновить», shows it as it is and writes nothing to it. «Сказать
-// агенту» sends the owner's word to agent-dev, which makes the agent's change by the agent's rules; on a 📌 line the first
-// «Отправить» only warns, the second («Точно отправить») sends. The retelling is agent-dev's too, by its button, of the
+// агенту» sends the owner's word to the agent itself, which changes its profile by its own rules; a pinned (📌) line or one
+// an eval set goes to agent-dev instead, with a rerun of the eval, and the form says so above the field. On a 📌 line the
+// first «Отправить» only warns, the second («Точно отправить») sends. The retelling is agent-dev's, by its button, of the
 // changed lines only, at the price shown: it answers with a post to the plugin channel, kept here by line hash, so an
 // unchanged line is never retold again. The owner's text lives in IndexedDB until the core gives the message an id. Off
 // the screen the plugin does nothing but the button in an agent's header: no timers, no reads, no database.
-import { AGENT_DEV, CHANNEL, changedLines, classify, digestsOf, fixText, isPinned, kbOf, retellBatches, retellCost, seqOf, trusted } from "./model.js";
+import { AGENT_DEV, CHANNEL, changedLines, classify, digestsOf, fixText, isPinned, kbOf, retellBatches, retellCost, routeOf, seqOf, trusted } from "./model.js";
 import { makeStore } from "./store.js";
 import { ic, view } from "./view.js";
 
@@ -92,7 +93,7 @@ export default function register(hub) {
       if (!f.armed) { f.armed = Date.now(); paint(); return; }
       if (Date.now() - f.armed < ARM_MS) return;
     }
-    deliver(key, f.agent, AGENT_DEV, fixText(f.agent, t, item));
+    deliver(key, f.agent, routeOf(f.agent, item), fixText(f.agent, t, item));   // the agent itself; 📌 or eval: agent-dev
   }
 
   // the retelling: only the lines without one, marked as asked at once, so a second click has nothing to send
