@@ -87,7 +87,8 @@ node tests/e2e/run.mjs [filter]               # the screen on a stand with a fak
 The e2e stand (`tests/e2e/stand.html`, `fake-hub.js`, `fixture.js`) serves this repo and the hub's static files on a
 random port of 127.0.0.1 and never talks to a real hub. It needs Chrome and `playwright-core`
 (`PW_CORE=<path to playwright-core>`), the hub package for the tokens (`HUB_CODE`, by default the installed one), and
-`SHOTS=<folder>` for snapshots at 1440 and 390. It covers: viewing, search, removing, adding, undo, drafts of several
+`SHOTS=<folder>` for snapshots at 1440 and 390. `THEME=clean` runs the same stand under the hub's Clean theme (its
+`palette.css` and `clean.css` from the package, `html.th-clean`); run the suite in both. It covers: viewing, search, removing, adding, undo, drafts of several
 agents, applying (applied, partial, rejected, conflict), a reload and a new tab, a stale retelling, loading and load
 errors, an empty profile, a retelling not ready yet, a double click, a slow answer, offline at send and mid-send, answer
 500, a refusal, a tab closed mid-send, 150 lines, a long line without spaces, a 390 px phone, both orders, and who may

@@ -6,6 +6,13 @@
 <title>Principles stand</title>
 <!-- the hub's own tokens (served from the hub package by run.mjs), then the plugin's stylesheet as the manifest lists it -->
 <link rel="stylesheet" href="/hub/css/tokens.css">
+<!-- ?theme=clean: the hub's Clean theme (palette + clean.css under html.th-clean), as the hub's page loads it before plugins -->
+<script>
+  if (new URLSearchParams(location.search).get("theme") === "clean") {
+    document.documentElement.classList.add("th-clean");
+    document.write('<link rel="stylesheet" href="/hub/clean/palette.css"><link rel="stylesheet" href="/hub/clean/clean.css">');
+  }
+</script>
 <link rel="stylesheet" href="/style.css">
 <style>
   html, body { height: 100%; margin: 0; background: var(--shell); color: var(--foreground); font: 14px/20px var(--font); }

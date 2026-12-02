@@ -91,7 +91,7 @@ function itemRow(it, p, lead) {
   const waiting = !!(p.sent && p.sent.removed.some((x) => x.h === it.id));
   const open = !!p.expanded[it.id];
   const id = esc(it.id);
-  return `<li class="pr-it${removed || waiting ? " removed" : ""}" id="pr-p-${id}">
+  return `<li class="pr-it${removed || waiting ? " removed" : ""}${open ? " open" : ""}" id="pr-p-${id}">
     <div class="pr-it-row">
       <button class="pr-it-text" type="button" data-act="expand" data-id="${id}" aria-expanded="${open}" aria-controls="pr-orig-${id}">
         <span class="pr-pin">${it.pin ? `<span role="img" aria-label="Решение владельца">${ic("pin")}</span>` : ""}</span>${lead || ""}<span class="pr-tt">${hl(it.text, p.q)}</span></button>

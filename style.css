@@ -170,9 +170,122 @@
   .pr .pr-acts { margin: 8px 0 0; flex-basis: 100%; padding-left: 28px; }
 }
 
+/* ---- the hub's Clean theme (html.th-clean): the plugin screen of the Clean design system, only on its --c-* tokens.
+   Plugin header 56 (Lora 18/24 title, plugin tabs on the right), a 720 column, Clean/Button 24 (12/16 Medium), plugin tabs and
+   the segment on --c-fill, rows as the To do items (8/6, r8; an open one on --c-fill, r12), soft notes r12. Classic is untouched. */
+html.th-clean .pr { --pr-t1: var(--c-t1); --pr-t2: var(--c-t2); --pr-t3: var(--c-t3); --pr-fill: var(--c-fill); --pr-hover: var(--c-hover);
+  --pr-badge: var(--c-badge); --pr-line: var(--c-line); --pr-line-soft: var(--c-line-soft); --pr-line-strong: var(--c-line-strong); --pr-ring: var(--c-ring);
+  --pr-alert: var(--c-alert); --pr-alert-bg: var(--c-alert-soft); --pr-free: var(--c-free); --pr-free-bg: var(--c-free-bg);
+  --pr-busy: var(--c-busy); --pr-busy-bg: var(--c-busy-bg); --pr-ease: var(--ease-io);
+  font: 400 var(--c-fs)/var(--c-lh) var(--font); letter-spacing: 0; }
+/* Clean/Button: 24, 12/16 Medium, r8; quiet = t2 text, secondary (.soft) = --c-fill, primary = the ink; no border or shadow at rest */
+html.th-clean .pr .pr-btn { height: calc(24px * var(--c-rel)); padding: 0 8px; gap: 4px; font: 500 var(--c-fs-s)/var(--c-lh-s) var(--font); color: var(--c-t2); }
+html.th-clean .pr .pr-btn:hover { background: var(--c-fill); color: var(--c-t1); }
+html.th-clean .pr .pr-btn.soft { background: var(--c-fill); color: var(--c-t1); }
+html.th-clean .pr .pr-btn.soft:hover { background: var(--c-badge); }
+html.th-clean .pr .pr-btn.pri { background: var(--foreground); color: var(--background); }
+html.th-clean .pr .pr-btn.pri:hover { background: color-mix(in oklch, var(--foreground) 85%, var(--background)); }
+html.th-clean .pr .pr-btn.icon, html.th-clean .pr .pr-btn.sm.icon { width: calc(24px * var(--c-rel)); padding: 0; }
+html.th-clean .pr .pr-btn.icon:active { background: var(--c-badge); }
+html.th-clean .pr .pr-btn[disabled], html.th-clean .pr .pr-btn[aria-busy="true"] { opacity: 1; color: var(--c-t3); }
+html.th-clean .pr .pr-btn.pri[disabled], html.th-clean .pr .pr-btn.pri[aria-busy="true"] { background: var(--c-fill); }
+
+/* the plugin header: the title on the left, the agents as plugin tabs on the right; many agents scroll sideways in place */
+html.th-clean .pr .pr-ph { position: sticky; top: 0; z-index: 6; flex-direction: row; align-items: center; gap: 16px; min-height: 56px; padding: 0 24px;
+  border-bottom: 1px solid var(--border); background: var(--background); }
+html.th-clean .pr .pr-ph h1 { position: static; width: auto; height: auto; overflow: visible; clip: auto; flex: none;
+  font: 700 var(--c-fs-h)/var(--c-lh-h) "Clean Lora", var(--font); letter-spacing: -0.1px; color: var(--c-t1); }
+html.th-clean .pr .pr-tabs-wrap { flex: 1; min-width: 0; margin: 0; padding: 2px; overflow-x: auto; scrollbar-width: none; }
+html.th-clean .pr .pr-tabs-wrap::-webkit-scrollbar { display: none; }
+html.th-clean .pr .pr-tabs { flex: none; flex-wrap: nowrap; margin-left: auto; gap: 2px; padding: 2px; overflow: visible; }
+html.th-clean .pr .pr-tab { height: calc(20px * var(--c-rel)); padding: 0 8px; gap: 4px; font: 500 var(--c-fs-s)/var(--c-lh-s) var(--font); color: var(--c-t2); }
+html.th-clean .pr .pr-tab:hover { color: var(--c-t1); }
+html.th-clean .pr .pr-tab[aria-selected="true"] { background: var(--background); color: var(--c-t1); box-shadow: none; }
+
+/* the column: 720 in the middle, 12/24/40 */
+html.th-clean .pr .pr-body { max-width: 768px; margin: 0 auto; padding: 12px 24px 40px; gap: 16px; }
+html.th-clean .pr .pr-list { gap: 16px; }
+
+/* search (36, --c-fill, a t2 icon and hint; white with a gray line when focused) and the segment of the two views */
+html.th-clean .pr .pr-search > .pr-ic { color: var(--c-t2); }
+html.th-clean .pr .pr-search input { padding: 0 36px 0 30px; background: var(--c-fill); font: 400 var(--c-fs)/var(--c-lh) var(--font); }
+html.th-clean .pr .pr-search input::placeholder { color: var(--c-t2); }
+html.th-clean .pr .pr-search input:not(:placeholder-shown) { background: var(--background); box-shadow: 0 0 0 1px var(--c-line); }
+html.th-clean .pr .pr-search input:focus { background: var(--background); box-shadow: 0 0 0 1px var(--c-line-strong); }
+html.th-clean .pr .pr-clr { right: 6px; top: 6px; }
+html.th-clean .pr .pr-seg { gap: 2px; padding: 2px; background: var(--c-fill); }
+html.th-clean .pr .pr-segb { height: 32px; padding: 0 12px; font: 500 var(--c-fs)/var(--c-lh) var(--font); color: var(--c-t2); }
+html.th-clean .pr .pr-segb:hover { color: var(--c-t1); }
+html.th-clean .pr .pr-segb[aria-selected="true"] { background: var(--background); color: var(--c-t1); box-shadow: none; }
+
+/* badges: neutral --c-fill t2, the group counter --c-badge t1, new and waiting on the soft green and ochre */
+html.th-clean .pr .pr-badge { height: auto; font: 500 var(--c-fs-s)/var(--c-lh-s) var(--font); background: var(--c-fill); color: var(--c-t2); }
+html.th-clean .pr .pr-badge.new { background: var(--c-free-bg); color: var(--c-free); }
+html.th-clean .pr .pr-badge.wait { background: var(--c-busy-bg); color: var(--c-busy); }
+html.th-clean .pr .pr-n { padding: 0 4px; border-radius: 4px; background: var(--c-badge); color: var(--c-t1); font: 500 var(--c-fs-s)/var(--c-lh-s) var(--font); }
+
+/* notes: soft plates r12, no line; an action on a plate is a card-coloured button */
+html.th-clean .pr .pr-note { border: 0; border-radius: 12px; background: var(--c-fill); }
+html.th-clean .pr .pr-note.busy { background: var(--c-busy-bg); }
+html.th-clean .pr .pr-note.alert { background: var(--c-alert-soft); }
+html.th-clean .pr .pr-note.ok { background: var(--c-free-bg); }
+html.th-clean .pr .pr-note.alert .pr-tx b { color: var(--c-t1); }
+html.th-clean .pr .pr-note .pr-btn.soft { background: var(--card, var(--background)); }
+html.th-clean .pr .pr-note .pr-btn.soft:hover { background: color-mix(in oklch, var(--card, var(--background)) 85%, var(--foreground)); }
+html.th-clean .pr .pr-acts { margin: -2px -4px -2px 0; gap: 4px; }
+
+/* groups (32, chevron t2, 14/20 Medium) and lines (the To do item: 8/6, r8, 12 after the 16 mark) */
+html.th-clean .pr .pr-gh { height: 32px; font: 500 var(--c-fs)/var(--c-lh) var(--font); color: var(--c-t1); }
+html.th-clean .pr .pr-gh:hover { background: var(--c-hover); }
+html.th-clean .pr .pr-items { margin: 0; }
+html.th-clean .pr .pr-it-row { padding: 0 8px; }
+html.th-clean .pr .pr-it-row:hover { background: var(--c-hover); }
+html.th-clean .pr .pr-it-text { gap: 12px; padding: 6px 0; }
+html.th-clean .pr .pr-pin { color: var(--c-t2); }
+html.th-clean .pr .pr-it-side { padding-top: 4px; }
+html.th-clean .pr .pr-it.open { margin: 0 -8px; padding-bottom: 12px; border-radius: 12px; background: var(--c-fill); }
+html.th-clean .pr .pr-it.open > .pr-it-row { margin: 0; }
+html.th-clean .pr .pr-it.open > .pr-it-row:hover { background: none; }
+html.th-clean .pr .pr-orig { margin: 0 12px 0 36px; padding: 0; border-radius: 0; background: none; display: flex; flex-direction: column; gap: 4px; }
+html.th-clean .pr .pr-orig-meta { font: 400 var(--c-fs-s)/var(--c-lh-s) var(--font); color: var(--c-t2); }
+html.th-clean .pr .pr-orig-src { margin: 0; font: 400 var(--c-fs)/var(--c-lh) var(--font); color: var(--c-t1); }
+html.th-clean .pr .pr-foot { margin: 4px 0 0 20px; gap: 4px; }
+html.th-clean .pr .pr-date { font: 400 var(--c-fs-s)/var(--c-lh) var(--font); color: var(--c-t2); }
+html.th-clean .pr .pr-date.none { color: var(--c-t3); }
+html.th-clean .pr .pr-add-form { margin: 8px 0 0 28px; }
+html.th-clean .pr .pr-add-form textarea { border: 1px solid var(--c-line); background: var(--background); font: 400 var(--c-fs)/var(--c-lh) var(--font); }
+html.th-clean .pr .pr-add-form textarea:focus { border-color: var(--c-line-strong); }
+html.th-clean .pr .pr-err { font: 400 var(--c-fs-s)/var(--c-lh-s) var(--font); color: var(--destructive); }
+html.th-clean .pr .pr-empty p { color: var(--c-t2); }
+
+/* the bar of edits: the Popover card (r12, the border ring and the lift shadow), 12/16 inside, in the same 720 column */
+html.th-clean .pr .pr-bar { margin: auto auto 12px; width: calc(100% - 48px); max-width: 720px; gap: 12px; padding: 12px 12px 12px 16px; border: 0;
+  background: var(--background); box-shadow: 0 0 0 1px var(--border), var(--shadow-lift); }
+html.th-clean .pr .pr-bar-acts { gap: 4px; }
+html.th-clean .pr .pr-bar.alert { background: var(--background); }
+html.th-clean .pr .pr-bar.alert .pr-bar-msg b { color: var(--destructive); }
+
+@media (max-width: 720px) {
+  html.th-clean .pr .pr-ph { padding: 0 16px; gap: 12px; }
+  html.th-clean .pr .pr-tabs-wrap { margin: 0; padding: 2px; }
+  html.th-clean .pr .pr-body { padding: 12px 16px 32px; }
+  html.th-clean .pr .pr-bar { width: calc(100% - 16px); margin: auto auto 8px; }
+  /* a finger keeps its 44 and 40: the look is Clean's, the hit area is the phone's */
+  html.th-clean .pr .pr-bar-acts .pr-btn { height: 44px; font: 500 var(--c-fs)/var(--c-lh) var(--font); }
+  html.th-clean .pr .pr-it-side { padding-top: 0; }
+  html.th-clean .pr .pr-it-side .pr-btn.sm { height: 40px; }
+  html.th-clean .pr .pr-it-side .pr-btn.sm.icon { width: 40px; }
+  html.th-clean .pr .pr-gh { height: 44px; }
+  html.th-clean .pr .pr-acts { margin: 8px 0 0; padding-left: 28px; }
+}
+
 /* the way in, in an agent's session header */
 .pr-entry { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border: 0; border-radius: 8px; background: none;
   color: var(--muted-foreground); cursor: pointer; font: inherit; white-space: nowrap; }
 .pr-entry:hover { color: var(--foreground); background: color-mix(in oklch, var(--foreground) 5%, transparent); }
 .pr-entry .pr-ic { width: 16px; height: 16px; fill: currentColor; }
 @media (max-width: 720px) { .pr-entry span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } .pr-entry { width: 36px; height: 36px; justify-content: center; } }
+/* Clean: a quiet Clean/Button, 24, 12/16 Medium */
+html.th-clean .pr-entry { height: calc(24px * var(--c-rel)); gap: 4px; font: 500 var(--c-fs-s)/var(--c-lh-s) var(--font); color: var(--c-t2); }
+html.th-clean .pr-entry:hover { color: var(--c-t1); background: var(--c-fill); }
+@media (max-width: 720px) { html.th-clean .pr-entry { width: 36px; height: 36px; } }

@@ -1,6 +1,6 @@
 // e2e of the Principles screen on a stand with a fake hub API (tests/e2e/stand.html). It never talks to a real hub: the
 // server below listens on a random port of 127.0.0.1 and serves this repo plus the hub's static files (tokens, fonts) on /hub/.
-//   HUB_CODE=<the hub package>  PW_CORE=<path to playwright-core>  SHOTS=<folder for snapshots>  node tests/e2e/run.mjs [filter]
+//   HUB_CODE=<the hub package>  PW_CORE=<path to playwright-core>  SHOTS=<folder for snapshots>  [THEME=clean]  node tests/e2e/run.mjs [filter]
 // Chrome from the system (channel "chrome"). Prints PASS/FAIL per scenario, exits 1 on any failure.
 import http from "node:http";
 import fs from "node:fs";
@@ -32,7 +32,9 @@ const server = http.createServer((req, res) => {
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const origin = `http://127.0.0.1:${server.address().port}`;
-const STAND = `${origin}/tests/e2e/stand.html`;
+const THEME = process.env.THEME || "";   // THEME=clean: the stand under the hub's Clean theme
+const STAND = `${origin}/tests/e2e/stand.html${THEME ? `?theme=${THEME}` : ""}`;
+const q = (s) => `${STAND}${STAND.includes("?") ? "&" : "?"}${s}`;
 
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 const DESK = { width: 1440, height: 900 }, PHONE = { width: 390, height: 844 };
@@ -593,7 +595,7 @@ test("T authors: a schedule job of the owner and an executor of hub-dev are take
   // a fresh browser that never saw the executor alive does not take its post
   const o = { ctx: await browser.newContext({ viewport: DESK }) };
   o.page = await o.ctx.newPage();
-  await o.page.goto(`${STAND}?gone=hd-exec#/x/principles?agent=hub-dev`); await ready(o.page);
+  await o.page.goto(`${q("gone=hd-exec")}#/x/principles?agent=hub-dev`); await ready(o.page);
   ok(await has(o.page, "#pr-pending"), "an unknown author is not taken");
   await o.ctx.close();
 });
@@ -616,6 +618,10 @@ test("S snapshots 1440 and 390, both tabs", async () => {
   for (const [vp, tag] of [[DESK, "1440"], [PHONE, "390"]]) {
     const { ctx, page } = await open("writer", vp);
     await page.screenshot({ path: path.join(shots, `groups-${tag}.png`) });
+    const first = page.locator('#pr-groups .pr-it [data-act="expand"]').first();
+    await first.click(); await page.waitForSelector("#pr-groups .pr-orig");
+    await page.screenshot({ path: path.join(shots, `open-${tag}.png`) });
+    await first.click(); await page.waitForSelector("#pr-groups .pr-orig", { state: "detached" });
     await removeNth(page, 1);
     await addLine(page, "role", "Показывает черновик до правок райтера");
     await page.locator("#pr-g-role").scrollIntoViewIfNeeded();
