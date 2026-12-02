@@ -1,94 +1,148 @@
-// The data side without a page: node --test tests/
+// The data side without a page: node --test tests/model.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { agentView, batchOf, batchText, byDate, collect, dateLabel, firstSentence, outcomeOf, plural, signature, trusted } from "../model.js";
+import {
+  AGENT_DEV, CHANNEL, WARN, changedLines, classify, dateLabel, digestsOf, display, fixText, isPinned, kbOf, matches, plural,
+  retellBatches, retellCost, sections, sourcesOf, trusted,
+} from "../model.js";
 
-const post = (n, by, v) => ({ id: "p" + n, by, text: JSON.stringify(v), reply_to: null, ts: n });
-const sessions = [{ name: "hub-dev", role: "agent" }, { name: "x-exec", role: "executor", raised_by: "hub-dev" }, { name: "other", role: "agent" }];
-const ok = (p) => trusted(p, sessions, new Set());
-const loaded = { loading: false, loaded: true, error: false };
+const it = (h, sec, src, extra = {}) => ({ h, sec, pin: false, src, ts: 1764000000, ...extra });
 
-test("trusted: hub-dev, the owner's schedule job, hub-dev's executor, a remembered id; not a stranger", () => {
-  assert.equal(ok(post(1, "hub-dev", {})), true);
-  assert.equal(ok(post(1, "owner", {})), true);
-  assert.equal(ok(post(1, "x-exec", {})), true);
-  assert.equal(ok(post(1, "other", {})), false);
-  assert.equal(trusted(post(7, "gone-exec", {}), sessions, new Set(["p7"])), true);
-  assert.equal(trusted({ id: "p1" }, sessions, new Set()), false);
+test("classify: a profile, an empty one, no such agent, an old hub, a failure", () => {
+  const body = { agent: "writer", kb: 21.4, cap: 90, items: [it("a", "Знания", "- Одна строка")] };
+  const ok = classify(200, body, "writer");
+  assert.equal(ok.load, "ok");
+  assert.equal(ok.items.length, 1);
+  assert.equal(ok.kb, 21.4);
+  assert.equal(ok.cap, 90);
+  assert.equal(classify(200, { ...body, items: [] }, "writer").load, "empty");
+  // the core: an agent without a file is 200 with kb 0 and no items; a cap of 0 comes as null
+  const none = classify(200, { agent: "editor", kb: 0, cap: null, items: [] }, "editor");
+  assert.equal(none.load, "empty");
+  assert.equal(none.cap, null);
+  assert.equal(none.kb, 0);
+  // a 404 for a missing agent names it; a 404 without "agent" is a core that has no /api/profile
+  assert.equal(classify(404, { error: "no such agent", agent: "ghost" }, "ghost").load, "missing");
+  assert.equal(classify(404, { error: "Нет такой страницы" }, "writer").load, "nocore");
+  assert.equal(classify(404, null, "writer").load, "nocore");
+  assert.equal(classify(200, null, "writer").load, "nocore");            // an old page answering with html
+  assert.equal(classify(200, { error: "x" }, "writer").load, "nocore");
+  const e = classify(500, { error: "boom" }, "writer");
+  assert.equal(e.load, "error");
+  assert.equal(e.status, 500);
+  assert.equal(classify(0, null, "writer").load, "error");
 });
 
-test("collect: parts join by fp, an incomplete set is ignored, the latest complete wins, broken posts skipped", () => {
-  const it = (h) => ({ h, sec: "S", src: "- line " + h, ts: 1700000000 });
+test("classify: broken items are dropped, a missing kb is counted from the lines", () => {
+  const p = classify(200, { agent: "a", items: [it("a", "S", "- текст"), null, { h: "b" }, it("c", "", "- ещё")] }, "a");
+  assert.deepEqual(p.items.map((x) => x.h), ["a", "c"]);
+  assert.ok(p.kb > 0 && p.kb < 1);
+  assert.equal(kbOf([{ src: "x".repeat(2048) }]), 2);
+});
+
+test("display: the item as it is with its continuation lines, without the list mark; pinned keeps or gets 📌", () => {
+  assert.equal(display(it("a", "S", "- Пишет коротко")), "Пишет коротко");
+  assert.equal(display(it("a", "S", "- 📌 Пишет коротко", { pin: true })), "📌 Пишет коротко");
+  // the core sets pin without 📌 in the line when the section heading has it
+  assert.equal(display(it("a", "📌 Главное", "* Пишет коротко", { pin: true })), "📌 Пишет коротко");
+  assert.equal(display(it("a", "S", "- Первая строка\n  продолжение")), "Первая строка\nпродолжение");
+  assert.equal(isPinned(it("a", "S", "- 📌 метка в тексте")), true);
+  assert.equal(isPinned(it("a", "S", "- поставлено эвалом, проверено тестами")), false);
+});
+
+test("sections: in the profile's order, a line without a heading goes under «Без раздела»", () => {
+  const s = sections([it("a", "Профиль", "- 1"), it("b", "Знания", "- 2"), it("c", "Профиль", "- 3"), it("d", "", "- 4")]);
+  assert.deepEqual(s.map((x) => [x.sec, x.items.map((y) => y.h)]), [["Профиль", ["a", "c"]], ["Знания", ["b"]], ["Без раздела", ["d"]]]);
+});
+
+test("sourcesOf: the owner's message and card numbers from the line's text, nothing guessed", () => {
+  assert.deepEqual(sourcesOf("- Делай так (владелец 04.11, m545998, q545455; ещё m545998)"), ["m545998", "q545455"]);
+  assert.deepEqual(sourcesOf("- без номера, ссылка /m123/x, item42, sum1234567"), []);
+  assert.deepEqual(sourcesOf("- m1 m12 m123456"), ["m123456"]);
+});
+
+test("fixText: every correction goes to agent-dev as the agent, the owner's text and the line", () => {
+  assert.equal(AGENT_DEV, "agent-dev");
+  assert.equal(fixText("writer", "  короче  ", it("a", "S", "- 📌 Пишет коротко", { pin: true })),
+    "Поправка владельца к профилю writer: короче; строка: - 📌 Пишет коротко");
+  assert.equal(fixText("writer", "добавь правило про сроки"), "Поправка владельца к профилю writer: добавь правило про сроки");
+  assert.match(WARN, /agent-dev/);
+  assert.match(WARN, /перепрогон/);
+});
+
+test("trusted: only agent-dev and its executors write retellings", () => {
+  const sessions = [{ name: "ad-exec", raised_by: "agent-dev" }, { name: "hd-exec", raised_by: "hub-dev" }];
+  assert.equal(trusted({ by: "agent-dev" }, sessions), true);
+  assert.equal(trusted({ by: "ad-exec" }, sessions), true);
+  assert.equal(trusted({ by: "hd-exec" }, sessions), false);
+  assert.equal(trusted({ by: "owner" }, sessions), false);
+  assert.equal(trusted({ by: "writer" }, sessions), false);
+  assert.equal(trusted({}, sessions), false);
+});
+
+test("digestsOf: digest posts by h, the latest wins, broken and untrusted are skipped", () => {
+  assert.equal(CHANNEL, "principles");
+  const post = (id, by, v) => ({ id, by, text: typeof v === "string" ? v : JSON.stringify(v) });
   const posts = [
-    post(1, "owner", { kind: "profile", agent: "a", fp: "f1", part: 1, parts: 1, items: [it("x")] }),
-    post(2, "owner", { kind: "profile", agent: "a", fp: "f2", part: 2, parts: 2, items: [it("z")] }),
-    post(3, "owner", { kind: "profile", agent: "a", fp: "f2", part: 1, parts: 2, items: [it("y")] }),
-    post(4, "owner", { kind: "profile", agent: "a", fp: "f3", part: 1, parts: 2, items: [it("w")] }),   // never finished
-    { id: "p5", by: "owner", text: "not json" },
-    post(6, "other", { kind: "profile", agent: "a", fp: "f9", items: [it("evil")] }),
+    post("p1", "agent-dev", { kind: "digest", agent: "writer", items: [{ h: "a", group: "Тон", text: "Пишет коротко" }, { h: "b", text: "Без тире" }, { h: "", text: "x" }, { h: "c" }] }),
+    post("p2", "writer", { kind: "digest", agent: "writer", items: [{ h: "a", group: "Взлом", text: "чужое" }] }),
+    post("p3", "agent-dev", "не json"),
+    post("p4", "agent-dev", { kind: "profile", agent: "writer", items: [{ h: "d", text: "сырой профиль" }] }),
+    post("p5", "agent-dev", { kind: "digest", agent: "writer", items: [{ h: "b", group: "Стиль", text: "Без длинных тире" }] }),
   ];
-  const d = collect(posts, ok);
-  assert.equal(d.profiles.a.fp, "f2");
-  assert.deepEqual(d.profiles.a.items.map((x) => x.h), ["y", "z"]);
+  const d = digestsOf(posts, (p) => trusted(p, []));
+  assert.deepEqual([...d.keys()].sort(), ["a", "b"]);
+  assert.deepEqual(d.get("a"), { h: "a", agent: "writer", group: "Тон", text: "Пишет коротко", seq: 1 });
+  assert.equal(d.get("b").text, "Без длинных тире");
+  assert.equal(d.get("b").group, "Стиль");
 });
 
-test("agentView: pending, empty, a raw profile by section, a stale retelling with fresh originals", () => {
-  const prof = (fp, items) => post(1, "owner", { kind: "profile", agent: "a", fp, items });
-  const dig = (fp, items) => post(2, "hub-dev", { kind: "digest", agent: "a", fp, items });
-  assert.equal(agentView("a", collect([], ok), loaded).load, "pending");
-  assert.equal(agentView("a", collect([], ok), { loading: true, loaded: false }).load, "loading");
-  assert.equal(agentView("a", collect([], ok), { error: true, loaded: false }).load, "error");
-  assert.equal(agentView("a", collect([prof("f", [])], ok), loaded).load, "empty");
-  const raw = agentView("a", collect([prof("f", [{ h: "1", sec: "Уроки", src: "- 📌 **Не** пишет пароли и ключи в чаты. Потому что так безопаснее." }])], ok), loaded);
-  assert.equal(raw.raw, true);
-  assert.deepEqual(raw.groups, [["sec:Уроки", "Уроки"]]);
-  assert.equal(raw.items[0].text, "Не пишет пароли и ключи в чаты.");
-  const v = agentView("a", collect([prof("f2", [{ h: "1", sec: "S", src: "fresh text", pin: true }]), dig("f1", [{ h: "1", text: "Пересказ", group: "craft" }])], ok), loaded);
-  assert.equal(v.stale, true);
-  assert.equal(v.items[0].source, "fresh text");
-  assert.equal(v.items[0].pin, true);
+test("changedLines: lines without a retelling and not asked recently", () => {
+  const items = [it("a", "S", "- 1"), it("b", "S", "- 2"), it("c", "S", "- 3")];
+  const digests = new Map([["a", { h: "a", text: "x" }]]);
+  const now = 1_000_000_000;
+  const asked = new Map([["b", now - 3600e3], ["c", now - 13 * 3600e3]]);
+  assert.deepEqual(changedLines(items, digests, asked, now).map((x) => x.h), ["c"]);   // b asked an hour ago; c's ask is stale
+  assert.deepEqual(changedLines(items, new Map(), new Map(), now).map((x) => x.h), ["a", "b", "c"]);
 });
 
-test("outcomeOf: applied, partial with the skipped text, rejected, conflict; another batch or an older post is not ours", () => {
-  const sent = { agent: "a", since: 10, msg: "m5", removed: [{ h: "r1", text: "Убрать это" }], added: [{ id: "new-1", text: "Новое", group: "craft" }] };
-  const ans = (seq, v) => ({ seq, for: "m5", agent: "a", done: [], skipped: [], gone: [], reason: "", ...v });
-  assert.deepEqual(outcomeOf(ans(11, { done: ["r1", "new-1"] }), sent), { phase: "applied", total: 2 });
-  assert.deepEqual(outcomeOf(ans(11, { done: ["r1"], skipped: [{ h: "new-1", why: "есть" }] }), sent),
-    { phase: "partial", total: 2, done: 1, skips: [{ text: "Новое", why: "есть" }] });
-  assert.deepEqual(outcomeOf(ans(11, { reason: "занят" }), sent), { phase: "rejected", reason: "занят" });
-  assert.deepEqual(outcomeOf(ans(11, { gone: ["r1"] }), sent), { phase: "conflict", gone: ["r1"] });
-  assert.equal(outcomeOf(ans(9, { done: ["r1"] }), sent), null);
-  assert.equal(outcomeOf({ ...ans(11, { done: ["r1"] }), for: "m4" }), null);
-  assert.equal(outcomeOf({ ...ans(11, { done: ["r1"] }), agent: "b" }, sent), null);
+test("retellCost: KB to tokens to dollars, as written in the README", () => {
+  const c = retellCost(90);
+  assert.equal(c.tokens, 64560);   // 90 KB ≈ 23 040 tokens of lines, +30 000 of context in, half the lines out
+  assert.equal(c.label, "≈$0.44");
+  assert.equal(c.tokensLabel, "≈65 тыс. токенов");
+  assert.equal(retellCost(0).label, "≈$0.12");
+  assert.equal(retellCost(90, 3).tokens, 64560 + 60000);   // each message is one more context
 });
 
-test("the batch: lines by h with the exact source, the added with their group; the text tells hub-dev how to answer", () => {
-  const view = { fp: "f1", items: [{ id: "r1", section: "Уроки", source: "- точный текст", text: "Пересказ" }] };
-  const draft = { removed: ["r1"], added: [{ id: "new-1", group: "craft", text: "Новое" }] };
-  const b = batchOf("a", draft, view);
-  assert.deepEqual(b, { kind: "principles-edit", agent: "a", base: "f1", removed: [{ h: "r1", sec: "Уроки", src: "- точный текст" }],
-    added: [{ id: "new-1", group: "craft", text: "Новое" }] });
-  const t = batchText(b);
-  assert.match(t, /^Принципы a: правки профиля, убрать 1, добавить 1/);
-  assert.match(t, /hub post principles '\{"kind":"applied"/);
-  assert.deepEqual(JSON.parse(t.split("```json\n")[1].split("\n```")[0]), b);
-  assert.equal(signature(draft), signature({ removed: ["r1"], added: [{ id: "new-1", group: "craft", text: "Новое" }] }));
-  assert.notEqual(signature(draft), signature({ removed: [], added: draft.added }));
+test("retellBatches: only the given lines, each message under the core's 20 000 characters", () => {
+  const lines = Array.from({ length: 150 }, (_, i) => it("h" + i, "S", "- " + "Длинная строка правила ".repeat(20) + i));
+  const b = retellBatches("writer", lines);
+  assert.ok(b.length > 1);
+  for (const x of b) assert.ok(x.text.length <= 18000, x.text.length);
+  assert.deepEqual(b.flatMap((x) => x.hs), lines.map((x) => x.h));
+  assert.match(b[0].text, /^Перескажи владельцу изменённые строки профиля writer/);
+  assert.match(b[0].text, /hub post principles/);
+  assert.match(b[0].text, /"kind":"digest"/);
+  assert.match(b[0].text, /h0: Длинная/);
+  assert.match(b[1].text, new RegExp(`часть 2 из ${b.length}`));
+  const one = retellBatches("writer", lines.slice(0, 2));
+  assert.equal(one.length, 1);
+  assert.doesNotMatch(one[0].text, /часть/);
+  assert.doesNotMatch(one[0].text, /[—–]/);
 });
 
-test("by date: newest first, undated last in file order; labels", () => {
-  const items = [{ h: "a", ts: null }, { h: "b", ts: 100 }, { h: "c", ts: 300 }, { h: "d", ts: null }, { h: "e", ts: 200 }];
-  assert.deepEqual(byDate(items).map((x) => x.h), ["c", "e", "b", "a", "d"]);
+test("matches: by the line's text or its retelling, any case", () => {
+  assert.equal(matches(it("a", "S", "- Пишет Коротко"), "корот"), true);
+  assert.equal(matches(it("a", "S", "- Пишет"), "нет"), false);
+  assert.equal(matches(it("a", "S", "- Пишет"), "сжато", { text: "Пишет сжато" }), true);
+  assert.equal(matches(it("a", "S", "- Пишет"), ""), true);
+});
+
+test("plural and dateLabel", () => {
+  assert.equal(plural(1, "строка", "строки", "строк"), "1 строка");
+  assert.equal(plural(3, "строка", "строки", "строк"), "3 строки");
+  assert.equal(plural(11, "строка", "строки", "строк"), "11 строк");
   assert.equal(dateLabel(null), "без даты");
-  const now = Date.UTC(2026, 11, 2);
-  assert.equal(dateLabel(Date.UTC(2026, 10, 30, 12) / 1000, now), "30 нояб");
-  assert.match(dateLabel(Date.UTC(2025, 0, 5, 12) / 1000, now), /2025/);
-});
-
-test("plural and the first sentence", () => {
-  assert.equal(plural(1, "правка", "правки", "правок"), "1 правка");
-  assert.equal(plural(3, "правка", "правки", "правок"), "3 правки");
-  assert.equal(plural(11, "правка", "правки", "правок"), "11 правок");
-  assert.equal(plural(22, "правка", "правки", "правок"), "22 правки");
-  assert.equal(firstSentence("- `код` без точки"), "код без точки");
+  assert.equal(dateLabel(Date.UTC(2026, 11, 2, 9) / 1000, Date.UTC(2026, 11, 3)), "2 дек");
 });

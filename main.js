@@ -1,255 +1,283 @@
-// Principles: the screen of an agent's principles (#/x/principles?agent=<name>). The owner reads the retelling of an
-// agent's profile, removes and adds lines; "Применить" sends the batch to hub-dev, who edits the profile and answers in
-// the plugin channel. The draft lives in IndexedDB line by line, so a reload, a closed tab or a lost network loses nothing.
-import { CHANNEL, HUB_DEV, agentView, batchOf, batchText, collect, outcomeOf, signature, trusted } from "./model.js";
+// Principles: the screen of an agent's profile (#/x/principles?agent=<name>). It reads the profile from the core
+// (GET /api/profile) only when the screen opens and on «Обновить», shows it as it is and writes nothing to it. «Сказать
+// агенту» sends the owner's word to agent-dev, which makes the agent's change by the agent's rules; on a 📌 line the first
+// «Отправить» only warns, the second («Точно отправить») sends. The retelling is agent-dev's too, by its button, of the
+// changed lines only, at the price shown: it answers with a post to the plugin channel, kept here by line hash, so an
+// unchanged line is never retold again. The owner's text lives in IndexedDB until the core gives the message an id. Off
+// the screen the plugin does nothing but the button in an agent's header: no timers, no reads, no database.
+import { AGENT_DEV, CHANNEL, changedLines, classify, digestsOf, fixText, isPinned, kbOf, retellBatches, retellCost, seqOf, trusted } from "./model.js";
 import { makeStore } from "./store.js";
 import { ic, view } from "./view.js";
 
-const SLOW_MS = 4000, RETRY_MS = 20000, POLL_MS = 3000, POSTS_MAX = 2000;
+const SLOW_MS = 4000, LOAD_MS = 20000, RETRY_MS = 20000, POLL_MS = 3000, TYPE_MS = 250, ARM_MS = 600;
 const cid = () => "pr-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
 
 export default function register(hub) {
   hub.addStyle?.("style.css");   // a core before 1.37 ignores "css" in the manifest; for a listed file this adds nothing
-  const store = makeStore();
+  let store = null;
   const S = {
-    root: null, html: "", snap: null, shown: false,
-    posts: [], last: 0, feed: { loading: false, loaded: false, error: false }, known: new Set(), data: collect([], () => false),
-    drafts: {}, sent: {}, phase: {}, inflight: {}, restored: {}, typing: {},
-    ui: { agent: null, mode: localStorage.getItem("hub-principles-mode") === "dates" ? "dates" : "groups", q: "", open: {}, more: {}, expanded: {}, adding: null },
-    ready: false, timers: {},
+    root: null, html: "", snap: null, shown: false, init: null, inited: false,
+    prof: {}, loading: {}, fresh: new Set(),          // the profiles read in this opening of the screen
+    forms: {}, sent: {}, inflight: {}, done: {}, timers: {}, typing: {},
+    digests: new Map(), asked: new Map(), feedLast: 0, pulling: false, retellErr: {},   // agent-dev's retellings by h
+    ui: { agent: null, q: "" },
   };
 
-  // ---- data ----------------------------------------------------------------------------------------------------
-  const agentsOf = (snap) => (snap?.sessions || []).filter((s) => s.role === "agent" && s.state !== "removed").map((s) => s.name);
-  const draftOf = (a) => (S.drafts[a] ||= { removed: [], added: [] });
-  const viewOf = (a) => agentView(a, S.data, S.feed);
-  const isTrusted = (p) => {
-    const ok = trusted(p, S.snap?.sessions, S.known);
-    if (ok && !S.known.has(p.id) && p.by !== HUB_DEV && p.by !== "owner") {   // an executor: remember it, it leaves the snapshot
-      S.known.add(p.id);
-      store.put("meta", { key: "trusted", ids: [...S.known].slice(-POSTS_MAX) });
-    }
-    return ok;
-  };
-
-  async function pull() {
-    if (S.feed.loading) return;
-    S.feed.loading = true;
+  // ---- the profile: read once per opening, again only on «Обновить» ----------------------------------------------
+  async function load(a) {
+    if (S.loading[a]) return;
+    S.fresh.add(a);
+    const ctl = new AbortController();
+    S.loading[a] = ctl;
+    const had = ["ok", "empty"].includes(S.prof[a]?.load);
+    if (!had) S.prof[a] = { load: "loading", items: [] };
+    let late = false;
+    const slow = setTimeout(() => { if (S.prof[a]?.load === "loading") { S.prof[a].slow = true; paint(); } }, SLOW_MS);
+    const kill = setTimeout(() => { late = true; ctl.abort(); }, LOAD_MS);
     paint();
+    let status = 0, body = null;
     try {
-      const got = await hub.feed(S.last);
-      for (const p of got) if (!S.posts.some((x) => x.id === p.id)) S.posts.push(p);
-      if (S.posts.length > POSTS_MAX) S.posts = S.posts.slice(-POSTS_MAX);
-      for (const p of got) S.last = Math.max(S.last, Number(String(p.id).replace(/^p/, "")) || 0);
-      S.feed = { loading: false, loaded: true, error: false };
-      S.data = collect(S.posts, isTrusted);
-      outcomes();
-    } catch {
-      S.feed = { ...S.feed, loading: false, error: true };
-    }
+      const r = await fetch(`/api/profile?agent=${encodeURIComponent(a)}`, { headers: { "X-Hub": "1" }, cache: "no-store", signal: ctl.signal });
+      status = r.status;
+      body = await r.json().catch(() => null);
+    } catch { status = 0; }
+    clearTimeout(slow);
+    clearTimeout(kill);
+    delete S.loading[a];
+    S.prof[a] = { ...classify(status, body, a), timeout: late };
     paint();
-    const want = Number(S.snap?.feeds?.[CHANNEL]) || 0;
-    if (want > S.last && !S.feed.error) pull();   // more came while loading
   }
 
-  // hub-dev's answers: an answer to a batch on its way ends it; a refusal or a conflict puts the batch back in the draft
-  function outcomes() {
-    for (const [a, rec] of Object.entries(S.sent)) {
-      if (rec.phase !== "sent") continue;
-      for (const post of S.data.applied) {
-        const out = outcomeOf(post, rec);
-        if (!out) continue;
-        if (out.phase === "rejected" || out.phase === "conflict") backToDraft(a, rec);
-        delete S.sent[a];
-        store.del("sent", a);
-        S.phase[a] = out;
-        break;
-      }
-    }
+  // ---- the owner's text: in IndexedDB as he types ----------------------------------------------------------------
+  const agentOf = (key) => key.slice(0, key.lastIndexOf(":"));
+  const draftRec = (f) => ({ key: f.key, agent: f.agent, h: f.h, src: f.src, pin: f.pin, text: f.text, ts: Date.now() });
+  function openForm(key, item) {
+    S.forms[key] ||= { key, agent: agentOf(key), h: item ? item.h : "all", src: item ? item.src : "", pin: !!item?.pin, text: "", err: "", phase: "" };
+  }
+  function typed(key, text) {
+    const f = S.forms[key];
+    if (!f) return;
+    f.text = text;
+    clearTimeout(S.typing[key]);
+    S.typing[key] = setTimeout(() => text.trim() ? store.put("draft", draftRec(f)) : store.del("draft", key), TYPE_MS);
+  }
+  function cancel(key) {
+    const f = S.forms[key];
+    if (!f || S.inflight[key]) return;
+    clearTimeout(S.typing[key]);
+    clearTimeout(S.timers[key]);
+    delete S.forms[key];
+    delete S.sent[key];
+    store.swap([], [["draft", key], ["sent", key]]);
   }
 
-  function backToDraft(a, rec) {
-    const d = draftOf(a), puts = [];
-    for (const r of rec.removed) if (!d.removed.includes(r.h)) { d.removed.push(r.h); puts.push(["draft", { key: `${a}:${r.h}`, agent: a, kind: "removed", h: r.h, ts: Date.now() }]); }
-    for (const x of rec.added) if (!d.added.some((y) => y.id === x.id)) { d.added.push(x); puts.push(["draft", { key: `${a}:${x.id}`, agent: a, kind: "added", ...x, ts: Date.now() }]); }
-    store.swap(puts, [["sent", a]]);
-  }
-
-  // ---- the draft (every change is in IndexedDB at once) ---------------------------------------------------------
-  function remove(a, h) {
-    const d = draftOf(a);
-    if (d.removed.includes(h)) return;
-    d.removed.push(h);
-    store.put("draft", { key: `${a}:${h}`, agent: a, kind: "removed", h, ts: Date.now() });
-    settled(a);
-  }
-  function restore(a, h) {
-    const d = draftOf(a);
-    d.removed = d.removed.filter((x) => x !== h);
-    store.del("draft", `${a}:${h}`);
-    settled(a);
-  }
-  function add(a, group, text) {
-    const x = { id: "new-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), group, text };
-    draftOf(a).added.push(x);
-    store.swap([["draft", { key: `${a}:${x.id}`, agent: a, kind: "added", ...x, ts: Date.now() }]], [["draft", `${a}:typing`]]);
-    delete S.typing[a];
-    settled(a);
-  }
-  function unadd(a, id) {
-    const d = draftOf(a);
-    d.added = d.added.filter((x) => x.id !== id);
-    store.del("draft", `${a}:${id}`);
-    settled(a);
-  }
-  function reset(a) {
-    const d = draftOf(a);
-    store.swap([], [...d.removed.map((h) => ["draft", `${a}:${h}`]), ...d.added.map((x) => ["draft", `${a}:${x.id}`])]);
-    S.drafts[a] = { removed: [], added: [] };
-    S.restored[a] = false;
-    settled(a);
-  }
-  // after a change the old error or result is no longer about this draft
-  function settled(a) {
-    const ph = S.phase[a]?.phase;
-    if (["error", "applied", "partial"].includes(ph) && !S.inflight[a]) delete S.phase[a];
-  }
-  let typingTimer = 0;
-  function typed(a, group, text) {
-    S.typing[a] = { group, text };
-    clearTimeout(typingTimer);
-    typingTimer = setTimeout(() => text.trim() ? store.put("draft", { key: `${a}:typing`, agent: a, kind: "typing", group, text })
-      : store.del("draft", `${a}:typing`), 250);
-  }
-
-  // ---- "Применить" ---------------------------------------------------------------------------------------------
+  // ---- sending: one message per client_id, a retry is the same message ------------------------------------------
+  const busy = () => Object.values(S.inflight).some(Boolean);
   function hold() {
-    const busy = Object.values(S.sent).some((r) => r.phase === "sending");
-    if (busy) document.documentElement.setAttribute("data-hub-hold", "principles");
-    else if (document.documentElement.getAttribute("data-hub-hold") === "principles") document.documentElement.removeAttribute("data-hub-hold");
+    const de = document.documentElement;
+    if (busy()) de.setAttribute("data-hub-hold", "principles");
+    else if (de.getAttribute("data-hub-hold") === "principles") de.removeAttribute("data-hub-hold");
+  }
+  const phase = (key, ph) => { if (S.forms[key]) S.forms[key].phase = ph; };
+
+  function sendFix(key) {
+    const f = S.forms[key];
+    if (!f || S.inflight[key]) return;   // a second click while the first is on its way
+    const t = f.text.trim();
+    if (!t) { f.err = "Напиши, что поправить"; paint(); return focus(key); }
+    f.err = "";
+    const item = f.h === "all" ? null : { src: f.src, pin: f.pin };
+    // a 📌 line: the first press warns and turns the button into «Точно отправить»; the second, not a double click, sends
+    if (item && isPinned(item) && !S.sent[key]) {
+      if (!f.armed) { f.armed = Date.now(); paint(); return; }
+      if (Date.now() - f.armed < ARM_MS) return;
+    }
+    deliver(key, f.agent, AGENT_DEV, fixText(f.agent, t, item));
   }
 
-  async function apply(a) {
-    if (S.inflight[a]) return;   // a second click while the first is on its way
-    const d = draftOf(a), v = viewOf(a);
-    if (!d.removed.length && !d.added.length) return;
-    const sig = signature(d);
-    let rec = S.sent[a];
-    if (!rec || rec.phase !== "sending" || rec.sig !== sig) {   // the same draft again keeps its client_id: the core takes it once
-      const byId = new Map(v.items.map((x) => [x.id, x]));
-      rec = { agent: a, client_id: cid(), sig, since: S.last, phase: "sending", batch: batchOf(a, d, v),
-              removed: d.removed.map((h) => ({ h, text: byId.get(h)?.text || "" })), added: d.added.map((x) => ({ ...x })) };
-    }
-    S.inflight[a] = true;
-    S.sent[a] = rec;
-    clearTimeout(S.timers[a]);
-    S.phase[a] = { phase: "sending" };
+  // the retelling: only the lines without one, marked as asked at once, so a second click has nothing to send
+  const changedOf = (a) => changedLines(S.prof[a]?.items || [], S.digests, S.asked);
+  function retell(a) {
+    const items = changedOf(a);
+    if (!items.length) return;
+    const now = Date.now(), stamp = now.toString(36);
+    delete S.done[`${a}:retell`];
+    delete S.retellErr[a];
+    for (const x of items) S.asked.set(x.h, now);
+    store.swap(items.map((x) => ["asked", { key: x.h, agent: a, ts: now }]), []);
+    retellBatches(a, items).forEach((b, i) => {
+      const key = `${a}:retell:${stamp}-${i}`;
+      S.forms[key] = { key, agent: a, retell: true, hs: b.hs, msg: b.text, phase: "" };
+      deliver(key, a, AGENT_DEV, b.text, { hs: b.hs });
+    });
+  }
+  // the core did not take a retelling: its lines count as changed again, the button is back with a note
+  function unask(key, rec) {
+    const hs = rec?.hs || S.forms[key]?.hs || [];
+    for (const h of hs) S.asked.delete(h);
+    store.swap([], hs.map((h) => ["asked", h]));
+    if (S.forms[key]) S.retellErr[S.forms[key].agent] = true;
+    delete S.forms[key];
+  }
+  function again(key) {
+    const f = S.forms[key], rec = S.sent[key];
+    if (f && f.retell) return deliver(key, f.agent, AGENT_DEV, f.msg || rec?.text, { hs: f.hs });
+    if (f) return sendFix(key);
+    if (rec) deliver(key, rec.agent, rec.to, rec.text);
+  }
+
+  async function deliver(key, agent, to, text, extra) {
+    let rec = S.sent[key];
+    if (!rec || rec.text !== text || rec.to !== to) rec = { key, agent, to, text, client_id: cid(), ...extra };   // the same text keeps its id
+    S.inflight[key] = true;
+    S.sent[key] = rec;
+    clearTimeout(S.timers[key]);
+    clearTimeout(S.typing[key]);
+    phase(key, "sending");
     hold();
     paint();
-    await store.put("sent", rec);
-    const slow = setTimeout(() => { if (S.phase[a]?.phase === "sending") { S.phase[a] = { phase: "slow" }; paint(); } }, SLOW_MS);
+    const f = S.forms[key];
+    await store.swap([["sent", rec], ...(f && !f.retell ? [["draft", draftRec(f)]] : [])], []);
+    const slow = setTimeout(() => { if (S.forms[key]?.phase === "sending") { phase(key, "slow"); paint(); } }, SLOW_MS);
     let r;
-    try { r = await hub.send({ session: HUB_DEV, text: batchText(rec.batch), action: true, client_id: rec.client_id }); }
+    try { r = await hub.send({ session: to, text, action: true, client_id: rec.client_id }); }
     catch { r = { ok: false, receipt: "unknown", status: 0 }; }
     clearTimeout(slow);
-    S.inflight[a] = false;
-    landed(a, rec, r);
+    S.inflight[key] = false;
+    landed(key, rec, r || {});
   }
 
-  function landed(a, rec, r) {
-    if (S.sent[a] !== rec) return;
-    if (r.receipt === "accepted") return settle(a, rec, r.data?.id);
-    if (r.receipt === "queued") { S.phase[a] = { phase: "slow" }; paint(); return poll(a, rec); }
-    if (r.receipt === "refused") {
-      delete S.sent[a];
-      store.del("sent", a);
-      S.phase[a] = { phase: "error" };
+  function landed(key, rec, r) {
+    if (S.sent[key] !== rec) return;
+    if (r.receipt === "accepted") return settle(key, rec);
+    if (r.receipt === "queued") { phase(key, "slow"); paint(); return poll(key, rec); }
+    if (r.receipt === "refused" || (r.status && S.forms[key]?.retell)) {
+      delete S.sent[key];
+      store.del("sent", key);
+      if (S.forms[key]?.retell) unask(key, rec); else phase(key, "error");
     } else if (!r.status) {   // no answer at all: the network; the same client_id goes again when it is back
-      S.phase[a] = { phase: "offline" };
-      S.timers[a] = setTimeout(() => S.phase[a]?.phase === "offline" && apply(a), RETRY_MS);
-    } else {
-      S.phase[a] = { phase: "error" };
-    }
+      phase(key, "offline");
+      S.timers[key] = setTimeout(() => S.forms[key]?.phase === "offline" && again(key), RETRY_MS);
+    } else phase(key, "error");
     hold();
     paint();
   }
 
-  // the core has not decided yet (queued, or a page reloaded mid-send): ask it by client_id
-  async function poll(a, rec, once) {
-    if (S.sent[a] !== rec || rec.phase !== "sending") return;
-    const r = await hub.receipt(HUB_DEV, rec.client_id);
+  // the core has not decided yet (queued, or the tab was closed mid-send): ask it by client_id
+  async function poll(key, rec, once) {
+    if (S.sent[key] !== rec) return;
+    let r = null;
+    try { r = await hub.receipt(rec.to, rec.client_id); } catch {}
     const got = r && typeof r === "object" ? r.receipt : r;
-    if (S.sent[a] !== rec) return;
-    if (got === "accepted") return settle(a, rec, r?.id || r?.data?.id);
-    if (got === "refused") { delete S.sent[a]; store.del("sent", a); S.phase[a] = { phase: "error" }; hold(); return paint(); }
-    if (got === "unknown" && once) {   // the core never got it: the draft is still here, nothing went
-      delete S.sent[a]; store.del("sent", a); delete S.phase[a]; hold(); return paint();
+    if (S.sent[key] !== rec) return;
+    if (got === "accepted") return settle(key, rec);
+    if (got === "refused") {
+      delete S.sent[key];
+      store.del("sent", key);
+      if (S.forms[key]?.retell) unask(key, rec); else phase(key, "error");
+      hold();
+      return paint();
     }
-    if (got == null && once) { S.phase[a] = { phase: "offline" }; paint(); }
-    S.timers[a] = setTimeout(() => poll(a, rec), got == null ? RETRY_MS : POLL_MS);
+    if (got === "unknown" && once) {   // the core never got it: the text is still here, nothing went
+      delete S.sent[key];
+      store.del("sent", key);
+      if (S.forms[key]?.retell) unask(key, rec); else phase(key, "");
+      return paint();
+    }
+    if (got == null && once) { phase(key, "offline"); paint(); }
+    S.timers[key] = setTimeout(() => poll(key, rec), got == null ? RETRY_MS : POLL_MS);
   }
 
-  function settle(a, rec, msg) {
-    rec.phase = "sent";
-    if (msg) rec.msg = msg;
-    const d = draftOf(a), hs = new Set(rec.removed.map((x) => x.h)), ids = new Set(rec.added.map((x) => x.id));
-    d.removed = d.removed.filter((h) => !hs.has(h));   // what the owner changed meanwhile stays in the draft
-    d.added = d.added.filter((x) => !ids.has(x.id));
-    store.swap([["sent", rec]], [...[...hs].map((h) => ["draft", `${a}:${h}`]), ...[...ids].map((id) => ["draft", `${a}:${id}`])]);
-    S.restored[a] = false;
-    S.phase[a] = { phase: "sent" };
+  // the core has it: the text leaves the browser in the same transaction as the message
+  function settle(key, rec) {
+    clearTimeout(S.typing[key]);
+    clearTimeout(S.timers[key]);
+    delete S.sent[key];
+    const f = S.forms[key];
+    delete S.forms[key];
+    if (f?.retell || rec.hs) {   // these lines are asked; their retelling shows up when agent-dev posts it
+      const k = `${rec.agent}:retell`;
+      S.done[k] = { to: rec.to, n: (S.done[k]?.n || 0) + (rec.hs || []).length };
+    } else S.done[key] = rec.to;
+    store.swap([], [["sent", key], ["draft", key]]);
     hold();
-    outcomes();   // hub-dev may have answered already
     paint();
   }
 
   addEventListener("online", () => {
-    for (const a of Object.keys(S.phase)) if (S.phase[a]?.phase === "offline") apply(a);
+    for (const [key, f] of Object.entries(S.forms)) if (f.phase === "offline") again(key);
   });
 
-  // ---- start: the draft and the batches on their way from IndexedDB ------------------------------------------
-  const ready = (async () => {
-    const [draft, sent, meta] = await Promise.all([store.all("draft"), store.all("sent"), store.all("meta")]);
-    for (const m of meta) if (m.key === "trusted") for (const id of m.ids || []) S.known.add(id);
-    for (const x of draft.sort((p, q) => (p.ts || 0) - (q.ts || 0))) {
-      const d = draftOf(x.agent);
-      if (x.kind === "removed" && !d.removed.includes(x.h)) d.removed.push(x.h);
-      else if (x.kind === "added") d.added.push({ id: x.id, group: x.group, text: x.text });
-      else if (x.kind === "typing") S.typing[x.agent] = { group: x.group, text: x.text };
-      if (x.kind !== "typing") S.restored[x.agent] = true;
+  // ---- agent-dev's retellings: the channel's posts after the last one read, only while the screen is shown ---------
+  const wanted = () => Number(S.snap?.feeds?.[CHANNEL]) || 0;
+  async function pull() {
+    if (S.pulling || !S.inited || typeof hub.feed !== "function") return;
+    S.pulling = true;
+    let posts;
+    try { posts = (await hub.feed(S.feedLast)) || []; } catch { posts = null; }
+    S.pulling = false;
+    if (!posts) return;   // the next snapshot with a newer post tries again
+    const got = digestsOf(posts, (p) => trusted(p, S.snap?.sessions));
+    const puts = [], dels = [];
+    for (const [h, d] of got) {
+      if ((S.digests.get(h)?.seq || 0) > d.seq) continue;
+      S.digests.set(h, d);
+      puts.push(["digest", { key: h, ...d }]);
+      if (S.asked.delete(h)) dels.push(["asked", h]);
     }
-    for (const rec of sent) {
-      S.sent[rec.agent] = rec;
-      S.phase[rec.agent] = { phase: rec.phase === "sent" ? "sent" : "slow" };
-      if (rec.phase === "sending") poll(rec.agent, rec, true);
-    }
-    S.ready = true;
-    hold();
+    const last = posts.reduce((n, p) => Math.max(n, seqOf(p.id)), S.feedLast);
+    const moved = last > S.feedLast;
+    if (moved) { S.feedLast = last; puts.push(["meta", { key: "feed", last }]); }
+    await store.swap(puts, dels);
     paint();
-  })();
+    if (moved && wanted() > S.feedLast) pull();   // more came while reading
+  }
+
+  // ---- the first opening: the database and what was left in it -------------------------------------------------
+  async function start() {
+    store = makeStore();
+    const [draft, sent, digest, asked, meta] = await Promise.all(["draft", "sent", "digest", "asked", "meta"].map((s) => store.all(s)));
+    for (const d of digest) if (d.h) S.digests.set(d.h, { h: d.h, agent: d.agent, group: d.group || "", text: d.text || "", seq: d.seq || 0 });
+    for (const x of asked) S.asked.set(x.key, Number(x.ts) || 0);
+    S.feedLast = Number(meta.find((m) => m.key === "feed")?.last) || 0;
+    for (const d of draft) if (!S.forms[d.key]) S.forms[d.key] = { key: d.key, agent: d.agent, h: d.h, src: d.src || "", pin: !!d.pin, text: d.text || "", err: "", phase: "" };
+    for (const rec of sent) {
+      S.sent[rec.key] = rec;
+      if (rec.key.includes(":retell:")) S.forms[rec.key] ||= { key: rec.key, agent: rec.agent, retell: true, hs: rec.hs || [], msg: rec.text };
+      if (S.forms[rec.key]) phase(rec.key, "checking");
+      poll(rec.key, rec, true);
+    }
+    S.inited = true;
+    pull();
+  }
 
   // ---- drawing ---------------------------------------------------------------------------------------------------
+  const agentsOf = (snap) => (snap?.sessions || []).filter((s) => s.role === "agent" && s.state !== "removed").map((s) => s.name);
   function props() {
     const names = agentsOf(S.snap);
-    let a = S.ui.agent && (names.includes(S.ui.agent) || S.data.profiles[S.ui.agent]) ? S.ui.agent : names[0] || null;
+    const a = S.ui.agent || names[0] || null;
     S.ui.agent = a;
-    const ph = S.phase[a] || { phase: "idle" };
-    const typing = S.typing[a];
-    const adding = S.ui.adding ? { ...S.ui.adding, text: typing && typing.group === S.ui.adding.group ? typing.text : "" } : null;
+    const prof = S.inited && S.prof[a] ? S.prof[a] : { load: "loading", items: [], slow: S.prof[a]?.slow };
+    const forms = {};
+    for (const [k, f] of Object.entries(S.forms)) if (f.agent === a) forms[k] = f;
+    const changed = S.inited ? changedOf(a) : [];
     return {
-      agents: names.map((n) => ({ name: n, edits: (S.drafts[n]?.removed.length || 0) + (S.drafts[n]?.added.length || 0) })),
-      agent: a, view: S.ready ? viewOf(a) : { load: "loading", items: [], groups: [] }, draft: draftOf(a), sent: S.sent[a] || null,
-      apply: ph, restored: !!S.restored[a], adding, open: S.ui.open, more: S.ui.more, expanded: S.ui.expanded,
-      q: S.ui.q, mode: S.ui.mode, now: Date.now(),
+      agents: names.map((n) => ({ name: n, open: Object.values(S.forms).filter((f) => f.agent === n && !f.retell && f.text?.trim()).length })),
+      agent: a, view: prof, forms, done: S.done, q: S.ui.q, now: Date.now(),
+      reloading: !!S.loading[a] && prof.load !== "loading",
+      digests: S.digests, changed: changed.length, retellErr: !!S.retellErr[a],
+      cost: retellCost(kbOf(changed), changed.length ? retellBatches(a, changed).length : 1),
     };
   }
 
   function paint() {
     if (!S.root || !S.shown) return;
-    const html = `<div class="pr" lang="ru">${view(props())}</div>`;
+    const p = props();
+    if (p.agent && !S.fresh.has(p.agent)) return load(p.agent);   // load() paints
+    const html = `<div class="pr" lang="ru">${view(p)}</div>`;
     if (html === S.html) return;
     const f = document.activeElement, inside = f && S.root.contains(f);
-    const keep = inside && (f.id ? `#${CSS.escape(f.id)}` : f.dataset.act ? `[data-act="${f.dataset.act}"]${f.dataset.id ? `[data-id="${CSS.escape(f.dataset.id)}"]` : ""}${f.dataset.group ? `[data-group="${CSS.escape(f.dataset.group)}"]` : ""}` : null);
+    const keep = inside && (f.id ? `#${CSS.escape(f.id)}` : f.dataset.act ? `[data-act="${f.dataset.act}"]${f.dataset.key ? `[data-key="${CSS.escape(f.dataset.key)}"]` : ""}` : null);
     const sel = inside && "selectionStart" in f ? [f.selectionStart, f.selectionEnd] : null;
     // the screen scrolls inside its own root and the tabs scroll sideways on a phone: a repaint keeps both where they were
     const same = S.tabFor === S.ui.agent;
@@ -277,40 +305,25 @@ export default function register(hub) {
     if (b.left < a.left + pad) w.scrollLeft -= a.left + pad - b.left;
     else if (b.right > a.right - pad) w.scrollLeft += b.right - (a.right - pad);
   }
-  const focus = (sel) => requestAnimationFrame(() => S.root?.querySelector(sel)?.focus());
+  const focus = (key) => requestAnimationFrame(() => S.root?.querySelector(`textarea[data-key="${CSS.escape(key)}"]`)?.focus());
 
   // ---- events: one delegation on the root ------------------------------------------------------------------------
   function act(n) {
-    const t = n.dataset.act, id = n.dataset.id, g = n.dataset.group, a = S.ui.agent, ui = S.ui;
+    const t = n.dataset.act, key = n.dataset.key, a = S.ui.agent;
     switch (t) {
-      case "tab": if (id !== a) hub.go("principles", { agent: id }); return;
-      case "mode": ui.mode = id === "dates" ? "dates" : "groups"; ui.adding = null; localStorage.setItem("hub-principles-mode", ui.mode); break;
-      case "group": ui.open[g] = ui.open[g] === false; break;
-      case "more": ui.more[g] = true; break;
-      case "expand": ui.expanded[id] = !ui.expanded[id]; break;
-      case "remove": remove(a, id); focus(`[data-act="restore"][data-id="${CSS.escape(id)}"]`); break;
-      case "restore": restore(a, id); focus(`[data-act="remove"][data-id="${CSS.escape(id)}"]`); break;
-      case "add-open": ui.adding = { group: g, err: "" }; ui.open[g] = true; focus(`#pr-add-${CSS.escape(g)}`); break;
-      case "add-cancel": ui.adding = null; delete S.typing[a]; store.del("draft", `${a}:typing`); break;
-      case "add-save": {
-        const f = S.root.querySelector(`#pr-add-${CSS.escape(g)}`), text = (f ? f.value : "").trim();
-        if (!text) { ui.adding = { group: g, err: "Напиши принцип одной-двумя фразами" }; focus(`#pr-add-${CSS.escape(g)}`); break; }
-        add(a, g, text);
-        ui.adding = null;
-        break;
+      case "tab": if (n.dataset.id !== a) hub.go("principles", { agent: n.dataset.id }); return;
+      case "reload": load(a); return;
+      case "retell": retell(a); return;
+      case "fix-open": {
+        const h = key.slice(key.lastIndexOf(":") + 1);
+        openForm(key, h === "all" ? null : (S.prof[a]?.items || []).find((x) => x.h === h));
+        delete S.done[key];
+        paint();
+        return focus(key);
       }
-      case "undo-add": unadd(a, id); break;
-      case "reset": reset(a); break;
-      case "apply": case "retry": apply(a); return;
-      case "dismiss": delete S.phase[a]; break;
-      case "clear-q": ui.q = ""; focus("#pr-q"); break;
-      case "reload": S.feed.error = false; pull(); return;
-      case "merge": {
-        const gone = S.phase[a]?.gone || [], d = draftOf(a);
-        for (const h of gone) if (d.removed.includes(h)) restore(a, h);
-        delete S.phase[a];
-        break;
-      }
+      case "fix-cancel": cancel(key); break;
+      case "fix-send": sendFix(key); return;
+      case "clear-q": S.ui.q = ""; break;
       default: return;
     }
     paint();
@@ -326,50 +339,40 @@ export default function register(hub) {
     root.addEventListener("input", (e) => {
       const n = e.target;
       if (n.id === "pr-q") { S.ui.q = n.value; paint(); }
-      else if (n.dataset.act === "add-text" && S.ui.adding) {
-        typed(S.ui.agent, n.dataset.group, n.value);
-        if (S.ui.adding.err) { S.ui.adding.err = ""; const er = root.querySelector(".pr-add-form .pr-err"); if (er) er.remove(); }
+      else if (n.tagName === "TEXTAREA" && n.dataset.key) {
+        typed(n.dataset.key, n.value);
+        const f = S.forms[n.dataset.key];
+        if (f?.err) { f.err = ""; n.closest(".pr-fix")?.querySelector(".pr-err")?.remove(); }
       }
     });
     root.addEventListener("keydown", (e) => {
       const n = e.target;
-      if (n.dataset?.act === "add-text") {
-        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); act({ dataset: { act: "add-save", group: n.dataset.group } }); }
-        else if (e.key === "Escape") { e.preventDefault(); act({ dataset: { act: "add-cancel" } }); focus(`[data-act="add-open"][data-group="${CSS.escape(n.dataset.group)}"]`); }
-      } else if (n.id === "pr-q" && e.key === "Escape" && n.value) { e.preventDefault(); S.ui.q = ""; paint(); }
+      if (n.tagName === "TEXTAREA" && n.dataset.key && e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendFix(n.dataset.key); }
+      else if (n.id === "pr-q" && e.key === "Escape" && n.value) { e.preventDefault(); S.ui.q = ""; paint(); }
     });
   }
-  addEventListener("keydown", (e) => {
-    if (!S.shown || e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey) return;
-    const f = document.activeElement;
-    if (f && (f.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(f.tagName))) return;
-    const q = S.root?.querySelector("#pr-q");
-    if (q) { e.preventDefault(); q.focus(); }
-  });
 
   hub.addView({
     id: "principles",
     title: "Принципы",
     icon: "board",
-    full: true,   // its own padding and scroll: the bar of edits sticks to the bottom of the view
-    render(root, snap) {
+    full: true,   // its own padding and scroll
+    render(root, snap) {   // every snapshot of the hub: draws from what is in memory, never reads
       S.snap = snap;
       if (S.root !== root) { S.root = root; S.html = ""; wire(root); }
-      const want = Number(snap?.feeds?.[CHANNEL]) || 0;
-      if (S.shown && (!S.feed.loaded || want > S.last) && !S.feed.loading && !S.feed.error) pull();
-      else if (S.shown && S.feed.error && want > S.last) { S.feed.error = false; pull(); }
+      if (S.shown && wanted() > S.feedLast) pull();   // agent-dev posted a retelling
       paint();
     },
     show(root) {
       S.shown = true;
-      S.root = root;
-      if (!S.feed.loaded && !S.feed.loading) pull();
-      ready.then(paint);
+      if (S.root !== root) { S.root = root; S.html = ""; wire(root); }
+      S.fresh.clear();   // a new opening reads the profile again, once
+      (S.init ||= start()).then(paint);
     },
     hide() { S.shown = false; S.html = ""; },
     open(root, params) {
       const a = params?.agent || null;
-      if (a && a !== S.ui.agent) { S.ui.agent = a; S.ui.q = ""; S.ui.adding = null; S.ui.expanded = {}; }
+      if (a && a !== S.ui.agent) { S.ui.agent = a; S.ui.q = ""; }
       paint();
     },
   });

@@ -1,5 +1,5 @@
-/* Principles: the screen of design 1a on the page's own tokens (any theme, light and dark). No colours of its own: every
-   shade is a mix of the theme's tokens. Classes start with pr- so the page's .btn, .tab, .note stay untouched.
+/* Principles: the screen on the page's own tokens (any theme, light and dark). No colours of its own: every shade is a mix
+   of the theme's tokens. Classes start with pr- so the page's .btn, .tab, .note stay untouched.
    Text 20/28 Medium, 14/20 Medium and Regular, 12/16 Regular; spacing 4/8/12/16/24/32; radii 4 badge, 8 controls. */
 .pr {
   --pr-t1: var(--foreground);
@@ -56,7 +56,7 @@
 @media (min-width: 721px) { .pr .pr-tabs { flex-wrap: wrap; overflow: visible; } }
 @media (max-width: 720px) { .pr .pr-tabs-wrap { margin: 0 -16px; padding: 0 16px; overflow-x: auto; scrollbar-width: none; } .pr .pr-tabs { overflow: visible; } }
 
-/* search and the "by group / by date" switch */
+/* search */
 .pr .pr-tools { display: flex; gap: 12px; align-items: center; }
 .pr .pr-search { position: relative; flex: 1; min-width: 0; }
 .pr .pr-search > .pr-ic { position: absolute; left: 8px; top: 10px; color: var(--pr-t3); }
@@ -65,15 +65,6 @@
 .pr .pr-search input:focus { outline: 0; box-shadow: inset 0 0 0 1px var(--pr-line-strong); }
 .pr .pr-search input::-webkit-search-cancel-button { display: none; }
 .pr .pr-clr { position: absolute; right: 4px; top: 4px; }
-.pr .pr-seg { display: flex; flex: none; gap: 4px; padding: 3px; border-radius: 8px; background: var(--pr-fill); }
-.pr .pr-segb { height: 30px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--pr-t2); cursor: pointer; white-space: nowrap; }
-.pr .pr-segb:hover { color: var(--pr-t1); }
-.pr .pr-segb[aria-selected="true"] { background: var(--background); color: var(--pr-t1); font-weight: 500; box-shadow: 0 0 0 1px var(--pr-line-soft); }
-
-.pr .pr-badge { display: inline-flex; align-items: center; gap: 4px; height: 16px; padding: 0 4px; border-radius: 4px; font: 500 12px/16px var(--font, inherit);
-  background: var(--pr-fill); color: var(--pr-t2); white-space: nowrap; }
-.pr .pr-badge.new { background: var(--pr-free-bg); color: var(--pr-free); }
-.pr .pr-badge.wait { background: var(--pr-busy-bg); color: var(--pr-busy); }
 
 /* state notes: an icon, the text, an action on the right */
 .pr .pr-notes { display: flex; flex-direction: column; gap: 8px; }
@@ -97,82 +88,74 @@
 @media (prefers-reduced-motion: reduce) { .pr .pr-spin { animation-duration: 2.4s; } }
 @keyframes pr-pulse { 50% { opacity: .5; } }
 
-/* the screen: header, body, lines, the add form, the bar of edits */
+/* the screen: header, the top block (size, «Обновить», the retelling, «Сказать агенту»), sections, items, the form */
 .pr .pr-ph { padding: 24px 32px 0; display: flex; flex-direction: column; gap: 16px; }
 .pr .pr-ph h1 { margin: 0; font: 500 20px/28px var(--font, inherit); letter-spacing: -0.2px; }
 @media (min-width: 721px) { .pr .pr-ph h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } }
-.pr .pr-body { padding: 16px 32px 32px; display: flex; flex-direction: column; gap: 24px; max-width: 824px; width: 100%; }
+.pr .pr-body { padding: 16px 32px 32px; display: flex; flex-direction: column; gap: 16px; max-width: 824px; width: 100%; }
 .pr .pr-list { display: flex; flex-direction: column; gap: 24px; }
-.pr .pr-items { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.pr .pr-it-row { display: flex; align-items: flex-start; gap: 8px; border-radius: 8px; margin: 0 -8px; padding: 0 4px 0 8px; }
-.pr .pr-it-row:hover { background: var(--pr-hover); }
-.pr .pr-it-text { flex: 1; min-width: 0; display: flex; gap: 8px; align-items: flex-start; padding: 8px 0; border: 0; background: none; cursor: pointer;
-  text-align: left; overflow-wrap: anywhere; }
-.pr .pr-pin { width: 16px; margin-top: 2px; flex: none; color: var(--pr-t2); }
-.pr .pr-pin .pr-ic { display: block; }
-.pr .pr-it-side { display: flex; align-items: center; gap: 4px; flex: none; padding-top: 4px; }
-.pr .pr-it-side .rm { color: var(--pr-t2); }
-@media (hover: hover) and (min-width: 721px) { .pr .pr-it-side .rm { opacity: 0; } .pr .pr-it-row:hover .rm, .pr .rm:focus-visible { opacity: 1; } }
-.pr .pr-it-side .rm:hover { color: var(--pr-alert); }
-.pr .pr-it.removed .pr-tt { text-decoration: line-through; color: var(--pr-t3); }
-.pr .pr-it.removed .pr-pin { color: var(--pr-t3); }
-.pr .pr-orig { margin: 0 0 8px 24px; padding: 8px 12px; border-radius: 8px; background: var(--pr-fill); }
-.pr .pr-orig-meta { font: 400 12px/16px var(--font, inherit); color: var(--pr-t2); }
-.pr .pr-orig-src { font: 400 12px/16px var(--font, inherit); color: var(--pr-t1); margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.pr .pr-add-form { margin: 8px 0 0 24px; display: flex; flex-direction: column; gap: 8px; }
-.pr .pr-add-form textarea { width: 100%; min-height: 64px; resize: vertical; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--pr-line-strong); background: var(--background); }
-.pr .pr-add-form textarea:focus { outline: 0; border-color: var(--pr-ink); }
-.pr .pr-row { display: flex; gap: 8px; align-items: center; justify-content: flex-end; }
-.pr .pr-err { font: 400 12px/16px var(--font, inherit); color: var(--pr-alert); margin-right: auto; }
 .pr .pr-sk-group { display: flex; flex-direction: column; gap: 12px; }
+
+.pr .pr-top { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.pr .pr-top-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; width: 100%; }
+.pr .pr-sum { margin-right: auto; color: var(--pr-t2); }
+.pr .pr-cap { margin: 0; color: var(--pr-t2); font: 400 12px/16px var(--font, inherit); max-width: 640px; }
+
+.pr .pr-sec h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font: 500 14px/20px var(--font, inherit); }
+.pr .pr-n { font: 400 12px/16px var(--font, inherit); color: var(--pr-t2); }
+.pr .pr-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.pr .pr-it-row { display: flex; align-items: flex-start; gap: 12px; border-radius: 8px; margin: 0 -8px; padding: 0 8px; }
+.pr .pr-it-row:hover { background: var(--pr-hover); }
+.pr .pr-tt { flex: 1; min-width: 0; padding: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pr .pr-told { display: block; }
+.pr .pr-grp { display: inline-block; margin-right: 6px; padding: 0 4px; border-radius: 4px; background: var(--pr-fill); color: var(--pr-t2);
+  font: 500 12px/16px var(--font, inherit); vertical-align: 1px; }
+.pr .pr-orig { display: block; margin-top: 2px; color: var(--pr-t3); font: 400 12px/16px var(--font, inherit); }
+.pr .pr-it-side { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 4px 8px; flex: none; max-width: 45%; min-height: 36px; }
+.pr .pr-srcn { color: var(--pr-t2); font: 400 12px/16px var(--font, inherit); font-variant-numeric: tabular-nums; }
+.pr .pr-date { color: var(--pr-t2); font: 400 12px/16px var(--font, inherit); white-space: nowrap; }
+.pr .pr-date.none { color: var(--pr-t3); }
+.pr .pr-sent, .pr .pr-retold { display: inline-flex; align-items: center; gap: 4px; color: var(--pr-free); font: 400 12px/16px var(--font, inherit); }
+@media (hover: hover) and (min-width: 721px) {
+  .pr .fixb { opacity: 0; }
+  .pr .pr-it-row:hover .fixb, .pr .fixb:focus-visible { opacity: 1; }
+}
+
+/* the form: the general warning above the field, the field, the 📌 question, the state and the buttons */
+.pr .pr-fix { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 12px; padding: 12px; border-radius: 8px; background: var(--pr-fill); width: 100%; }
+.pr .pr-warn { display: flex; gap: 8px; align-items: flex-start; margin: 0; color: var(--pr-t2); font: 400 12px/16px var(--font, inherit); }
+.pr .pr-lbl { font-weight: 500; }
+.pr .pr-fix textarea { width: 100%; min-height: 64px; resize: vertical; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--pr-line-strong); background: var(--background); }
+.pr .pr-fix textarea:focus { outline: 0; border-color: var(--pr-ink); }
+.pr .pr-guard { display: flex; gap: 8px; align-items: flex-start; padding: 8px 12px; border-radius: 8px; background: var(--pr-busy-bg); color: var(--pr-t1); }
+.pr .pr-guard .pr-ic { margin-top: 2px; color: var(--pr-busy); }
+.pr .pr-row { display: flex; gap: 8px; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
+.pr .pr-fix-st { display: inline-flex; align-items: center; gap: 6px; margin-right: auto; color: var(--pr-t2); font: 400 12px/16px var(--font, inherit); }
+.pr .pr-fix-st.alert { color: var(--pr-alert); }
+.pr .pr-err { font: 400 12px/16px var(--font, inherit); color: var(--pr-alert); }
+.pr .pr-orphan { width: 100%; display: flex; flex-direction: column; gap: 4px; }
 .pr .pr-empty { padding: 32px 0; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .pr .pr-empty b { font-weight: 500; max-width: 100%; overflow-wrap: anywhere; }
 .pr .pr-empty p { margin: 0 0 8px; color: var(--pr-t2); }
 
-/* 1a: the accordion */
-.pr .pr-grp h2 { margin: 0; font: inherit; }
-.pr .pr-gh { display: flex; align-items: center; gap: 8px; width: calc(100% + 16px); height: 36px; padding: 0 8px; margin: 0 -8px; border: 0; border-radius: 8px;
-  background: none; cursor: pointer; font-weight: 500; text-align: left; }
-.pr .pr-gh:hover { background: var(--pr-hover); }
-.pr .pr-gh > .pr-ic { color: var(--pr-t2); transition: transform .2s var(--pr-ease); }
-.pr .pr-gh[aria-expanded="false"] > .pr-ic { transform: rotate(-90deg); }
-.pr .pr-n { font: 400 12px/16px var(--font, inherit); color: var(--pr-t2); }
-.pr .pr-badge.chg { margin-left: auto; }
-.pr .pr-foot { display: flex; gap: 8px; margin: 4px 0 0 16px; }
-.pr .pr-foot .pr-btn { color: var(--pr-t2); }
-.pr .pr-foot .pr-btn:hover { color: var(--pr-t1); }
-
-/* by date: the date on the left of each line */
-.pr .pr-date { flex: none; width: 64px; color: var(--pr-t2); font: 400 12px/20px var(--font, inherit); white-space: nowrap; }
-.pr .pr-date.none { color: var(--pr-t3); }
-
-.pr .pr-bar { position: sticky; bottom: 8px; margin: auto 32px 8px; max-width: 760px; display: flex; align-items: center; gap: 16px; padding: 8px 8px 8px 16px;
-  border-radius: 12px; border: 1px solid var(--pr-line); background: var(--background); z-index: 5; }
-.pr .pr-bar-msg { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.pr .pr-bar-msg b { font-weight: 500; }
-.pr .pr-bar-msg span:not(.pr-spin) { color: var(--pr-t2); }
-.pr .pr-bar-acts { display: flex; gap: 8px; flex: none; }
-.pr .pr-bar.alert { background: var(--pr-alert-bg); border-color: transparent; }
-.pr .pr-bar.alert .pr-bar-msg > .pr-ic, .pr .pr-bar.alert .pr-bar-msg b { color: var(--pr-alert); }
-
 @media (max-width: 720px) {
   .pr .pr-ph { padding: 16px 16px 0; }
   .pr .pr-body { padding: 16px 16px 24px; }
-  .pr .pr-tools { flex-wrap: wrap; }
-  .pr .pr-search { flex-basis: 100%; }
-  .pr .pr-bar { margin: auto 8px 8px; flex-wrap: wrap; padding: 12px; }
-  .pr .pr-bar-acts { width: 100%; }
-  .pr .pr-bar-acts .pr-btn { flex: 1; height: 44px; }
-  .pr .pr-it-side .pr-btn.sm { height: 40px; }
-  .pr .pr-it-side .pr-btn.sm.icon { width: 40px; }
-  .pr .pr-gh { height: 44px; }
+  .pr .pr-it-row { flex-direction: column; gap: 0; padding-bottom: 4px; }
+  .pr .pr-it-side { max-width: none; width: 100%; justify-content: flex-start; }
+  .pr .pr-it-side .fixb { margin-left: auto; }
+  .pr .pr-btn, .pr .pr-btn.sm { height: 40px; }
+  .pr .pr-btn.icon, .pr .pr-btn.sm.icon { width: 40px; }
+  .pr .pr-top-row .pr-btn { flex: 1 1 auto; }
+  .pr .pr-sum { flex-basis: 100%; }
   .pr .pr-note { flex-wrap: wrap; }
   .pr .pr-acts { margin: 8px 0 0; flex-basis: 100%; padding-left: 28px; }
+  .pr .pr-clr { top: -2px; right: -2px; }
 }
 
 /* ---- the hub's Clean theme (html.th-clean): the plugin screen of the Clean design system, only on its --c-* tokens.
-   Plugin header 56 (Lora 18/24 title, plugin tabs on the right), a 720 column, Clean/Button 24 (12/16 Medium), plugin tabs and
-   the segment on --c-fill, rows as the To do items (8/6, r8; an open one on --c-fill, r12), soft notes r12. Classic is untouched. */
+   Plugin header 56 (Lora 18/24 title, plugin tabs on the right), a 720 column, Clean/Button 24 (12/16 Medium), plugin tabs on
+   --c-fill, rows as the To do items (8/6, r8), the form and notes as soft plates r12. Classic is untouched. */
 html.th-clean .pr { --pr-t1: var(--c-t1); --pr-t2: var(--c-t2); --pr-t3: var(--c-t3); --pr-fill: var(--c-fill); --pr-hover: var(--c-hover);
   --pr-badge: var(--c-badge); --pr-line: var(--c-line); --pr-line-soft: var(--c-line-soft); --pr-line-strong: var(--c-line-strong); --pr-ring: var(--c-ring);
   --pr-alert: var(--c-alert); --pr-alert-bg: var(--c-alert-soft); --pr-free: var(--c-free); --pr-free-bg: var(--c-free-bg);
@@ -206,23 +189,13 @@ html.th-clean .pr .pr-tab[aria-selected="true"] { background: var(--background);
 html.th-clean .pr .pr-body { max-width: 768px; margin: 0 auto; padding: 12px 24px 40px; gap: 16px; }
 html.th-clean .pr .pr-list { gap: 16px; }
 
-/* search (36, --c-fill, a t2 icon and hint; white with a gray line when focused) and the segment of the two views */
+/* search: 36, --c-fill, a t2 icon and hint; white with a gray line when focused */
 html.th-clean .pr .pr-search > .pr-ic { color: var(--c-t2); }
 html.th-clean .pr .pr-search input { padding: 0 36px 0 30px; background: var(--c-fill); font: 400 var(--c-fs)/var(--c-lh) var(--font); }
 html.th-clean .pr .pr-search input::placeholder { color: var(--c-t2); }
 html.th-clean .pr .pr-search input:not(:placeholder-shown) { background: var(--background); box-shadow: 0 0 0 1px var(--c-line); }
 html.th-clean .pr .pr-search input:focus { background: var(--background); box-shadow: 0 0 0 1px var(--c-line-strong); }
 html.th-clean .pr .pr-clr { right: 6px; top: 6px; }
-html.th-clean .pr .pr-seg { gap: 2px; padding: 2px; background: var(--c-fill); }
-html.th-clean .pr .pr-segb { height: 32px; padding: 0 12px; font: 500 var(--c-fs)/var(--c-lh) var(--font); color: var(--c-t2); }
-html.th-clean .pr .pr-segb:hover { color: var(--c-t1); }
-html.th-clean .pr .pr-segb[aria-selected="true"] { background: var(--background); color: var(--c-t1); box-shadow: none; }
-
-/* badges: neutral --c-fill t2, the group counter --c-badge t1, new and waiting on the soft green and ochre */
-html.th-clean .pr .pr-badge { height: auto; font: 500 var(--c-fs-s)/var(--c-lh-s) var(--font); background: var(--c-fill); color: var(--c-t2); }
-html.th-clean .pr .pr-badge.new { background: var(--c-free-bg); color: var(--c-free); }
-html.th-clean .pr .pr-badge.wait { background: var(--c-busy-bg); color: var(--c-busy); }
-html.th-clean .pr .pr-n { padding: 0 4px; border-radius: 4px; background: var(--c-badge); color: var(--c-t1); font: 500 var(--c-fs-s)/var(--c-lh-s) var(--font); }
 
 /* notes: soft plates r12, no line; an action on a plate is a card-coloured button */
 html.th-clean .pr .pr-note { border: 0; border-radius: 12px; background: var(--c-fill); }
@@ -234,48 +207,42 @@ html.th-clean .pr .pr-note .pr-btn.soft { background: var(--card, var(--backgrou
 html.th-clean .pr .pr-note .pr-btn.soft:hover { background: color-mix(in oklch, var(--card, var(--background)) 85%, var(--foreground)); }
 html.th-clean .pr .pr-acts { margin: -2px -4px -2px 0; gap: 4px; }
 
-/* groups (32, chevron t2, 14/20 Medium) and lines (the To do item: 8/6, r8, 12 after the 16 mark) */
-html.th-clean .pr .pr-gh { height: 32px; font: 500 var(--c-fs)/var(--c-lh) var(--font); color: var(--c-t1); }
-html.th-clean .pr .pr-gh:hover { background: var(--c-hover); }
-html.th-clean .pr .pr-items { margin: 0; }
+/* the top block, sections (14/20 Medium, the counter as a --c-badge) and items (the To do item: 6/8, r8) */
+html.th-clean .pr .pr-sum, html.th-clean .pr .pr-cap { color: var(--c-t2); }
+html.th-clean .pr .pr-cap { font: 400 var(--c-fs-s)/var(--c-lh-s) var(--font); }
+html.th-clean .pr .pr-sec h2 { font: 500 var(--c-fs)/var(--c-lh) var(--font); color: var(--c-t1); }
+html.th-clean .pr .pr-n { padding: 0 4px; border-radius: 4px; background: var(--c-badge); color: var(--c-t1); font: 500 var(--c-fs-s)/var(--c-lh-s) var(--font); }
 html.th-clean .pr .pr-it-row { padding: 0 8px; }
 html.th-clean .pr .pr-it-row:hover { background: var(--c-hover); }
-html.th-clean .pr .pr-it-text { gap: 12px; padding: 6px 0; }
-html.th-clean .pr .pr-pin { color: var(--c-t2); }
-html.th-clean .pr .pr-it-side { padding-top: 4px; }
-html.th-clean .pr .pr-it.open { margin: 0 -8px; padding-bottom: 12px; border-radius: 12px; background: var(--c-fill); }
-html.th-clean .pr .pr-it.open > .pr-it-row { margin: 0; }
-html.th-clean .pr .pr-it.open > .pr-it-row:hover { background: none; }
-html.th-clean .pr .pr-orig { margin: 0 12px 0 36px; padding: 0; border-radius: 0; background: none; display: flex; flex-direction: column; gap: 4px; }
-html.th-clean .pr .pr-orig-meta { font: 400 var(--c-fs-s)/var(--c-lh-s) var(--font); color: var(--c-t2); }
-html.th-clean .pr .pr-orig-src { margin: 0; font: 400 var(--c-fs)/var(--c-lh) var(--font); color: var(--c-t1); }
-html.th-clean .pr .pr-foot { margin: 4px 0 0 20px; gap: 4px; }
-html.th-clean .pr .pr-date { font: 400 var(--c-fs-s)/var(--c-lh) var(--font); color: var(--c-t2); }
+html.th-clean .pr .pr-tt { padding: 6px 0; }
+html.th-clean .pr .pr-it-side { min-height: 32px; }
+html.th-clean .pr .pr-grp { background: var(--c-fill); color: var(--c-t2); font: 500 var(--c-fs-s)/var(--c-lh-s) var(--font); }
+html.th-clean .pr .pr-orig, html.th-clean .pr .pr-srcn, html.th-clean .pr .pr-date { font: 400 var(--c-fs-s)/var(--c-lh-s) var(--font); }
+html.th-clean .pr .pr-orig { color: var(--c-t3); }
+html.th-clean .pr .pr-srcn, html.th-clean .pr .pr-date { color: var(--c-t2); }
 html.th-clean .pr .pr-date.none { color: var(--c-t3); }
-html.th-clean .pr .pr-add-form { margin: 8px 0 0 28px; }
-html.th-clean .pr .pr-add-form textarea { border: 1px solid var(--c-line); background: var(--background); font: 400 var(--c-fs)/var(--c-lh) var(--font); }
-html.th-clean .pr .pr-add-form textarea:focus { border-color: var(--c-line-strong); }
-html.th-clean .pr .pr-err { font: 400 var(--c-fs-s)/var(--c-lh-s) var(--font); color: var(--destructive); }
-html.th-clean .pr .pr-empty p { color: var(--c-t2); }
+html.th-clean .pr .pr-sent, html.th-clean .pr .pr-retold { color: var(--c-free); font: 400 var(--c-fs-s)/var(--c-lh-s) var(--font); }
 
-/* the bar of edits: the Popover card (r12, the border ring and the lift shadow), 12/16 inside, in the same 720 column */
-html.th-clean .pr .pr-bar { margin: auto auto 12px; width: calc(100% - 48px); max-width: 720px; gap: 12px; padding: 12px 12px 12px 16px; border: 0;
-  background: var(--background); box-shadow: 0 0 0 1px var(--border), var(--shadow-lift); }
-html.th-clean .pr .pr-bar-acts { gap: 4px; }
-html.th-clean .pr .pr-bar.alert { background: var(--background); }
-html.th-clean .pr .pr-bar.alert .pr-bar-msg b { color: var(--destructive); }
+/* the form on a soft plate r12; the 📌 question on the soft ochre */
+html.th-clean .pr .pr-fix { border-radius: 12px; background: var(--c-fill); }
+html.th-clean .pr .pr-warn { color: var(--c-t2); font: 400 var(--c-fs-s)/var(--c-lh-s) var(--font); }
+html.th-clean .pr .pr-fix textarea { border: 1px solid var(--c-line); background: var(--background); font: 400 var(--c-fs)/var(--c-lh) var(--font); }
+html.th-clean .pr .pr-fix textarea:focus { border-color: var(--c-line-strong); }
+html.th-clean .pr .pr-guard { border-radius: 8px; background: var(--c-busy-bg); color: var(--c-t1); }
+html.th-clean .pr .pr-guard .pr-ic { color: var(--c-busy); }
+html.th-clean .pr .pr-fix-st { color: var(--c-t2); font: 400 var(--c-fs-s)/var(--c-lh-s) var(--font); }
+html.th-clean .pr .pr-fix-st.alert, html.th-clean .pr .pr-err { color: var(--destructive); }
+html.th-clean .pr .pr-err { font: 400 var(--c-fs-s)/var(--c-lh-s) var(--font); }
+html.th-clean .pr .pr-empty p { color: var(--c-t2); }
 
 @media (max-width: 720px) {
   html.th-clean .pr .pr-ph { padding: 0 16px; gap: 12px; }
   html.th-clean .pr .pr-tabs-wrap { margin: 0; padding: 2px; }
   html.th-clean .pr .pr-body { padding: 12px 16px 32px; }
-  html.th-clean .pr .pr-bar { width: calc(100% - 16px); margin: auto auto 8px; }
-  /* a finger keeps its 44 and 40: the look is Clean's, the hit area is the phone's */
-  html.th-clean .pr .pr-bar-acts .pr-btn { height: 44px; font: 500 var(--c-fs)/var(--c-lh) var(--font); }
-  html.th-clean .pr .pr-it-side { padding-top: 0; }
-  html.th-clean .pr .pr-it-side .pr-btn.sm { height: 40px; }
-  html.th-clean .pr .pr-it-side .pr-btn.sm.icon { width: 40px; }
-  html.th-clean .pr .pr-gh { height: 44px; }
+  /* a finger keeps its 40: the look is Clean's, the hit area is the phone's */
+  html.th-clean .pr .pr-btn, html.th-clean .pr .pr-btn.sm { height: 40px; font: 500 var(--c-fs)/var(--c-lh) var(--font); }
+  html.th-clean .pr .pr-btn.icon, html.th-clean .pr .pr-btn.sm.icon { width: 40px; }
+  html.th-clean .pr .pr-clr { top: -2px; right: -2px; }
   html.th-clean .pr .pr-acts { margin: 8px 0 0; padding-left: 28px; }
 }
 

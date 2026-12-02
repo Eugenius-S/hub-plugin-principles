@@ -1,8 +1,9 @@
-// Principles: the screen's markup from its props, no side effects. Texts are the writer's, as in the approved design 1a.
+// Principles: the screen's markup from its props, no side effects. The profile is shown as it is, item by item under its
+// sections, with 📌, the date and the source (the owner's mN/qN written in the line); a line agent-dev has retold shows the
+// retelling with the line under it. The only actions are «Сказать агенту» (to agent-dev, one warning above the text; a 📌
+// line asks once more), «Пересказать изменённые» at its price, search and «Обновить».
 import { ICONS } from "./icons.js";
-import { GROUPS, byDate, dateLabel, matches, plural } from "./model.js";
-
-export const PEEK = 5;
+import { AGENT_DEV, WARN, dateLabel, display, isPinned, matches, plural, sections, sourcesOf } from "./model.js";
 
 export const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 export const ic = (n, cls) => {
@@ -15,156 +16,122 @@ function hl(s, q) {
   const i = String(s).toLowerCase().indexOf(q.toLowerCase());
   return i < 0 ? t : esc(s.slice(0, i)) + "<mark>" + esc(s.slice(i, i + q.length)) + "</mark>" + esc(s.slice(i + q.length));
 }
+const kbText = (kb) => (Number(kb) || 0).toLocaleString("ru-RU", { maximumFractionDigits: 1 });
 
-// header: the title (on a wide screen the sidebar item says it), the agents' tabs, then the "by group / by date" tabs
 function head(p) {
   return `<header class="pr-ph">
     <h1>Принципы</h1>
     <div class="pr-tabs-wrap"><div class="pr-tabs" role="tablist" aria-label="Агенты" id="pr-agent-tabs">
       ${p.agents.map((t) => `<button class="pr-tab" role="tab" type="button" data-act="tab" data-id="${esc(t.name)}" aria-selected="${t.name === p.agent}"
-        ${t.edits ? `aria-describedby="pr-d-${esc(t.name)}"` : ""}>${esc(t.name)}${t.edits ? `<span class="pr-dot" id="pr-d-${esc(t.name)}" role="img" aria-label="${plural(t.edits, "правка", "правки", "правок")} не отправлены"></span>` : ""}</button>`).join("")}
+        ${t.open ? `aria-describedby="pr-d-${esc(t.name)}"` : ""}>${esc(t.name)}${t.open ? `<span class="pr-dot" id="pr-d-${esc(t.name)}" role="img" aria-label="${plural(t.open, "поправка", "поправки", "поправок")} не отправлены"></span>` : ""}</button>`).join("")}
     </div></div>
   </header>`;
 }
 
+const retry = `<div class="pr-acts"><button class="pr-btn soft" type="button" data-act="reload">Повторить</button></div>`;
 function loadState(p) {
-  const a = p.view, name = esc(p.agent);
-  if (a.load === "loading") return `<div class="pr-list" aria-busy="true" id="pr-loading">${[1, 2, 3].map(() => `<div class="pr-sk-group"><div class="pr-skel" style="width:30%"></div>
-    <div class="pr-skel"></div><div class="pr-skel" style="width:86%"></div><div class="pr-skel" style="width:72%"></div></div>`).join("")}<span class="pr-sr">Загружаю профиль ${name}</span></div>`;
-  if (a.load === "error") return `<div class="pr-note alert" role="alert" id="pr-load-error">${ic("warning")}<div class="pr-tx"><b>Не загрузился профиль ${name}</b>
-    <p>Хаб не ответил. Подожди минуту и нажми «Повторить», правки на месте.</p></div><div class="pr-acts"><button class="pr-btn soft" type="button" data-act="reload">Повторить</button></div></div>`;
-  if (a.load === "empty" && !p.draft.added.length && !(p.sent && p.sent.added.length)) return `<div class="pr-empty" id="pr-empty"><b>В профиле ${name} пока нет принципов</b>
-    <p>Добавь первый: он попадёт в профиль после «Применить».</p>
-    <button class="pr-btn soft" type="button" data-act="add-open" data-group="craft">${ic("plus")}Добавить принцип</button></div>${p.adding ? addForm("craft", "Как делает работу", p) : ""}`;
-  if (a.load === "pending") return pendingNote(p);
+  const v = p.view, name = esc(p.agent);
+  if (v.load === "loading") return `<div class="pr-list" aria-busy="true" id="pr-loading">${v.slow ? `<div class="pr-note busy" role="status" id="pr-slow">${ic("clock")}<div class="pr-tx"><b>Хаб отвечает долго</b>
+      <p>Профиль ${name} ещё грузится. Если хаб так и не ответит, через 20 секунд предложу повторить.</p></div></div>` : ""}
+    ${[1, 2, 3].map(() => `<div class="pr-sk-group"><div class="pr-skel" style="width:30%"></div><div class="pr-skel"></div><div class="pr-skel" style="width:86%"></div><div class="pr-skel" style="width:72%"></div></div>`).join("")}
+    <span class="pr-sr">Загружаю профиль ${name}</span></div>`;
+  if (v.load === "nocore") return `<div class="pr-note alert" role="alert" id="pr-nocore">${ic("warning")}<div class="pr-tx"><b>Этому экрану нужен хаб с /api/profile</b>
+    <p>Хаб пока не умеет отдавать профиль агента. Обнови хаб и нажми «Повторить».</p></div>${retry}</div>`;
+  if (v.load === "missing") return `<div class="pr-note" role="status" id="pr-missing">${ic("info")}<div class="pr-tx"><b>Агента ${name} нет в хабе</b>
+    <p>Хаб не нашёл его профиль. Выбери другого агента вверху.</p></div>${retry}</div>`;
+  if (v.load === "error") return `<div class="pr-note alert" role="alert" id="pr-error">${ic("warning")}<div class="pr-tx"><b>Не загрузился профиль ${name}</b>
+    <p>${v.timeout ? "Хаб не ответил за 20 секунд." : v.status ? `Хаб ответил ошибкой ${esc(v.status)}.` : "Нет связи с хабом."} Нажми «Повторить», поправки на месте.</p></div>${retry}</div>`;
   return "";
 }
-const pendingNote = (p) => `<div class="pr-note busy" id="pr-pending">${ic("clock")}<div class="pr-tx"><b>Пересказ ${esc(p.agent)} ещё готовится</b>
-    <p>hub-dev пересказывает профиль. Когда закончит, принципы появятся сами.</p></div></div>`;
 
-function topNotes(p) {
-  const out = [];
-  if (p.view.load === "ok" && p.view.raw) out.push(pendingNote(p));
-  if (p.view.stale) out.push(`<div class="pr-note busy" id="pr-stale">${ic("sync")}<div class="pr-tx"><b>Пересказ устарел, обновляется</b>
-    <p>Раскрой принцип, там точный текст из профиля</p></div></div>`);
-  const s = p.apply;
-  const close = `<div class="pr-acts"><button class="pr-btn sm icon" type="button" data-act="dismiss" aria-label="Скрыть">${ic("close")}</button></div>`;
-  if (s.phase === "sent") out.push(`<div class="pr-note busy" role="status" id="pr-sent">${ic("clock")}<div class="pr-tx"><b>Правки у hub-dev, ждём</b>
-    <p>Обычно применяет за несколько минут. Помеченные строки ждут его.</p></div></div>`);
-  if (s.phase === "applied") out.push(`<div class="pr-note ok" role="status" id="pr-applied">${ic("check")}<div class="pr-tx"><b>hub-dev применил ${plural(s.total, "правку", "правки", "правок")}</b>
-    <p>Агент перейдёт на новый профиль со следующей задачи</p></div>${close}</div>`);
-  if (s.phase === "partial") out.push(`<div class="pr-note busy" role="status" id="pr-partial">${ic("info")}<div class="pr-tx"><b>Применено ${s.done} из ${s.total}</b>
-    ${s.skips.map((k) => `<p>Пропущено ${k.text ? `«${esc(k.text)}»` : "одно удаление"}: ${esc(k.why.replace(/\.\s*$/, ""))}.</p>`).join("")}</div>${close}</div>`);
-  if (s.phase === "rejected") out.push(`<div class="pr-note alert" role="alert" id="pr-rejected">${ic("failed")}<div class="pr-tx"><b>hub-dev не применил правки</b>
-    <p>${esc(s.reason.replace(/\.\s*$/, ""))}. Правки в черновике, отправь позже.</p></div><div class="pr-acts"><button class="pr-btn soft" type="button" data-act="retry">Отправить снова</button></div></div>`);
-  if (s.phase === "conflict") out.push(`<div class="pr-note alert" role="alert" id="pr-conflict">${ic("warning")}<div class="pr-tx"><b>Профиль ${esc(p.agent)} изменился во время правки</b>
-    <p>${s.gone && s.gone.length ? "Строки, которую ты убирал, в профиле уже нет, эту правку вычеркну. Остальные правки на месте." : "Твои правки на месте. Сверь их со свежим профилем."}</p></div>
-    <div class="pr-acts"><button class="pr-btn soft" type="button" data-act="merge">Загрузить заново</button></div></div>`);
-  return out.length ? `<div class="pr-notes" id="pr-notes">${out.join("")}</div>` : "";
-}
+// the state of a message on its way, under its form
+const STATUS = {
+  sending: () => `<span class="pr-spin" aria-hidden="true"></span>Отправляю`,
+  checking: () => `<span class="pr-spin" aria-hidden="true"></span>Проверяю, дошло ли до хаба`,
+  slow: () => `<span class="pr-spin" aria-hidden="true"></span>Хаб отвечает долго. Текст сохранён в браузере`,
+  offline: () => `${ic("warning")}Нет сети. Текст сохранён, отправлю сам, когда сеть вернётся`,
+  error: () => `${ic("warning")}Хаб не принял. Текст сохранён, нажми «Отправить» ещё раз`,
+};
+const busy = (ph) => ph === "sending" || ph === "checking" || ph === "slow";
 
-function applyBar(p) {
-  const d = p.draft, r = d.removed.length, ad = d.added.length, n = r + ad, s = p.apply;
-  const sending = s.phase === "sending" || s.phase === "slow";
-  if (!n && !sending) return "";
-  const parts = [r ? `убрать ${r}` : "", ad ? `добавить ${ad}` : ""].filter(Boolean).join(", ");
-  let msg = `<b>${plural(n, "правка", "правки", "правок")}</b><span>${parts}${p.restored ? ". Черновик с прошлого раза" : ""}</span>`;
-  let cls = "";
-  if (s.phase === "sending") msg = `<span class="pr-spin" aria-hidden="true"></span><b>Отправляю hub-dev</b>`;
-  if (s.phase === "slow") msg = `<span class="pr-spin" aria-hidden="true"></span><b>Хаб отвечает долго</b><span>Правки сохранены в браузере и не пропадут</span>`;
-  if (s.phase === "offline") { cls = "alert"; msg = `${ic("warning")}<b>Нет сети</b><span>Правки сохранены в браузере. Отправлю сам, когда сеть вернётся.</span>`; }
-  if (s.phase === "error") { cls = "alert"; msg = `${ic("warning")}<b>Хаб не принял правки</b><span>Правки сохранены, нажми «Повторить»</span>`; }
-  const again = s.phase === "offline" || s.phase === "error";
-  return `<div class="pr-bar ${cls}" id="pr-apply-bar" role="status" aria-live="polite">
-    <div class="pr-bar-msg">${msg}</div>
-    <div class="pr-bar-acts">
-      ${sending ? "" : `<button class="pr-btn" type="button" data-act="reset">Сбросить</button>`}
-      <button class="pr-btn pri" type="button" id="pr-apply" data-act="${again ? "retry" : "apply"}" ${sending ? 'aria-busy="true" disabled' : ""}>${again ? "Повторить" : "Применить"}</button>
+// the form of a word to the agent: one warning above the text, the text, the state; a 📌 line asks «Точно отправить» once
+function fixForm(p, key, item) {
+  const f = p.forms[key], ph = f.phase || "", armed = !!f.armed && !!item && isPinned(item);
+  const lead = item ? "Что сказать агенту про эту строку" : `Что сказать ${esc(p.agent)}`;
+  return `<div class="pr-fix" data-key="${esc(key)}">
+    <p class="pr-warn" role="note">${ic("info")}<span>${esc(WARN)}</span></p>
+    <label class="pr-lbl" for="pr-t-${esc(key)}">${lead}</label>
+    <textarea id="pr-t-${esc(key)}" data-key="${esc(key)}" rows="3" ${busy(ph) ? "readonly" : ""}
+      placeholder="${item ? "Например: короче, без примера" : "Например: добавь правило про сроки"}">${esc(f.text)}</textarea>
+    ${armed && !busy(ph) ? `<div class="pr-guard" role="alert">${ic("pin")}<span>Строка закреплена (📌): agent-dev поменяет её только с перепрогоном. Точно отправить?</span></div>` : ""}
+    <div class="pr-row">
+      <span class="pr-fix-st${ph === "offline" || ph === "error" ? " alert" : ""}" role="status" aria-live="polite">${STATUS[ph] ? STATUS[ph]() : ""}</span>
+      ${f.err ? `<span class="pr-err" role="alert">${esc(f.err)}</span>` : ""}
+      <button class="pr-btn" type="button" data-act="fix-cancel" data-key="${esc(key)}" ${busy(ph) ? "disabled" : ""}>Отмена</button>
+      <button class="pr-btn pri" type="button" data-act="fix-send" data-key="${esc(key)}" ${busy(ph) ? 'aria-busy="true" disabled' : ""}>${armed ? "Точно отправить" : "Отправить"}</button>
     </div></div>`;
 }
 
-const noHits = (p) => `<div class="pr-empty" id="pr-no-hits"><b>Ничего не нашлось по «${esc(p.q)}»</b>
-  <p>Ищу в пересказе и в тексте профиля. Попробуй другое слово.</p><button class="pr-btn soft" type="button" data-act="clear-q">Сбросить поиск</button></div>`;
+const sentNote = (to) => `<span class="pr-sent" role="status">${ic("check")}Ушло ${esc(to)}</span>`;
 
-function itemRow(it, p, lead) {
-  const removed = p.draft.removed.includes(it.id);
-  const waiting = !!(p.sent && p.sent.removed.some((x) => x.h === it.id));
-  const open = !!p.expanded[it.id];
-  const id = esc(it.id);
-  return `<li class="pr-it${removed || waiting ? " removed" : ""}${open ? " open" : ""}" id="pr-p-${id}">
+function lineRow(it, p) {
+  const key = `${p.agent}:${it.h}`, open = !!p.forms[key], d = p.digests.get(it.h), src = sourcesOf(it.src);
+  return `<li class="pr-it${it.pin ? " pin" : ""}${d ? " told" : ""}" data-h="${esc(it.h)}">
     <div class="pr-it-row">
-      <button class="pr-it-text" type="button" data-act="expand" data-id="${id}" aria-expanded="${open}" aria-controls="pr-orig-${id}">
-        <span class="pr-pin">${it.pin ? `<span role="img" aria-label="Решение владельца">${ic("pin")}</span>` : ""}</span>${lead || ""}<span class="pr-tt">${hl(it.text, p.q)}</span></button>
+      <div class="pr-tt">${d ? `<span class="pr-told">${d.group ? `<b class="pr-grp">${esc(d.group)}</b>` : ""}${hl(d.text, p.q)}</span>` +
+          `<span class="pr-orig">${hl(display(it), p.q)}</span>` : hl(display(it), p.q)}</div>
       <span class="pr-it-side">
-        ${waiting ? `<span class="pr-badge wait">ждёт hub-dev</span>`
-          : removed ? `<button class="pr-btn sm" type="button" data-act="restore" data-id="${id}">${ic("undo")}Вернуть</button>`
-          : `<button class="pr-btn sm icon rm" type="button" data-act="remove" data-id="${id}" aria-label="Убрать: ${esc(it.text)}" title="Убрать">${ic("trash")}</button>`}
+        ${src.map((x) => `<span class="pr-srcn" title="Источник: сообщение или карточка владельца">${esc(x)}</span>`).join("")}
+        <span class="pr-date${it.ts ? "" : " none"}">${esc(dateLabel(it.ts, p.now))}</span>
+        ${p.done[key] ? sentNote(p.done[key]) : ""}
+        ${open ? "" : `<button class="pr-btn sm soft fixb" type="button" data-act="fix-open" data-key="${esc(key)}" aria-label="Сказать агенту: ${esc(display(it).slice(0, 80))}">Сказать агенту</button>`}
       </span>
-    </div>${open ? origin(it, p) : ""}</li>`;
-}
-const addedRow = (it, waiting, lead) => `<li class="pr-it" id="pr-p-${esc(it.id)}"><div class="pr-it-row">
-  <span class="pr-it-text" style="cursor:default"><span class="pr-pin"></span>${lead || ""}<span class="pr-tt">${esc(it.text)}</span></span>
-  <span class="pr-it-side">${waiting ? `<span class="pr-badge wait">ждёт hub-dev</span>`
-    : `<span class="pr-badge new">новый</span><button class="pr-btn sm" type="button" data-act="undo-add" data-id="${esc(it.id)}">Отменить</button>`}</span></div></li>`;
-const addedRows = (g, p, lead) => (p.sent ? p.sent.added.filter((x) => !g || x.group === g).map((x) => addedRow(x, true, lead)) : [])
-  .concat(p.draft.added.filter((x) => !g || x.group === g).map((x) => addedRow(x, false, lead))).join("");
-const addForm = (g, label, p) => `<div class="pr-add-form">
-    <label class="pr-sr" for="pr-add-${esc(g)}">Новый принцип в группу «${esc(label)}»</label>
-    <textarea id="pr-add-${esc(g)}" data-act="add-text" data-group="${esc(g)}" placeholder="Например: черновик показывать до правок райтера">${esc(p.adding.text)}</textarea>
-    <div class="pr-row">${p.adding.err ? `<span class="pr-err" role="alert">${esc(p.adding.err)}</span>` : ""}
-      <button class="pr-btn" type="button" data-act="add-cancel">Отмена</button><button class="pr-btn soft" type="button" data-act="add-save" data-group="${esc(g)}">Добавить</button></div></div>`;
-const origin = (it, p) => `<div class="pr-orig" id="pr-orig-${esc(it.id)}"><div class="pr-orig-meta">${esc(it.section || "")}${it.pin ? ` · решение владельца${it.ts ? " " + esc(dateLabel(it.ts, p.now)) : ""}` : ""}</div>
-  <div class="pr-orig-src">${esc(it.source || "")}</div></div>`;
-
-// 1a: an accordion. A group is open on 5 lines, "Ещё N" shows the rest; a click on a line opens its original
-function group(g, label, items, p) {
-  const added = p.draft.added.filter((x) => x.group === g);
-  const open = p.open[g] !== false;
-  const showAll = p.q || p.more[g];
-  const shown = showAll ? items : items.slice(0, PEEK);
-  const rest = items.length - shown.length;
-  const chg = p.draft.removed.filter((id) => items.some((i) => i.id === id)).length + added.length;
-  const adding = p.adding && p.adding.group === g;
-  const gid = esc(g).replace(/[^a-z0-9-]/gi, (c) => c.charCodeAt(0).toString(36));
-  return `<section class="pr-grp" id="pr-g-${gid}">
-    <h2><button class="pr-gh" type="button" data-act="group" data-group="${esc(g)}" aria-expanded="${open}" aria-controls="pr-gl-${gid}">
-      ${ic("chevron-down")}<span>${esc(label)}</span>${open ? "" : `<span class="pr-n">${items.length}</span>`}${chg ? `<span class="pr-badge chg">${plural(chg, "правка", "правки", "правок")}</span>` : ""}</button></h2>
-    ${open ? `<ul class="pr-items" id="pr-gl-${gid}">
-      ${shown.map((it) => itemRow(it, p)).join("")}${addedRows(g, p)}
-    </ul>
-    ${adding ? "" : `<div class="pr-foot">${rest > 0 ? `<button class="pr-btn sm more" type="button" data-act="more" data-group="${esc(g)}">Ещё ${rest}</button>` : ""}
-      ${p.q ? "" : `<button class="pr-btn sm add" type="button" data-act="add-open" data-group="${esc(g)}">${ic("plus")}Добавить принцип</button>`}</div>`}
-    ${p.q || !adding ? "" : addForm(g, label, p)}` : ""}
-  </section>`;
+    </div>${open ? fixForm(p, key, it) : ""}</li>`;
 }
 
-// by date: one flat list, newest first, each line with its date; lines without a date last
-function dated(items, p) {
-  const list = byDate(items);
-  return `<ul class="pr-items pr-dated" id="pr-dated">${p.q ? "" : addedRows(null, p, `<span class="pr-date"></span>`)}${list.map((it) =>
-    itemRow(it, p, `<span class="pr-date${it.ts ? "" : " none"}">${esc(dateLabel(it.ts, p.now))}</span>`)).join("")}</ul>`;
+function top(p) {
+  const v = p.view, ok = v.load === "ok" || v.load === "empty";
+  const all = `${p.agent}:all`, done = p.done[`${p.agent}:retell`];
+  const rts = Object.values(p.forms).filter((f) => f.retell);
+  const rph = rts.map((f) => f.phase).find((x) => x) || "";
+  const size = ok ? `${plural(v.items.length, "строка", "строки", "строк")} · ${kbText(v.kb)} КБ${v.cap ? ` из ${esc(v.cap)}` : ""}` : "";
+  const orphans = !ok ? [] : Object.keys(p.forms).filter((k) => !p.forms[k].retell && k !== all && !v.items.some((x) => `${p.agent}:${x.h}` === k));
+  const n = plural(p.changed, "строка", "строки", "строк");
+  return `<div class="pr-top" id="pr-top">
+    <div class="pr-top-row">
+      ${ok ? `<span class="pr-sum" id="pr-sum">${size}</span>` : `<span class="pr-sum"></span>`}
+      <button class="pr-btn" type="button" id="pr-reload" data-act="reload" ${p.reloading ? 'aria-busy="true" disabled' : ""}>${ic("sync")}Обновить</button>
+      ${ok && p.changed ? `<button class="pr-btn soft" type="button" id="pr-retell" data-act="retell" title="Перескажет agent-dev: ${esc(p.cost.tokensLabel)}"
+          ${rts.length && busy(rph) ? 'aria-busy="true" disabled' : ""}>Пересказать изменённые: ${n}, ${esc(p.cost.label)}</button>` : ""}
+      ${ok ? `<button class="pr-btn pri" type="button" id="pr-fix-all" data-act="fix-open" data-key="${esc(all)}" ${p.forms[all] ? "disabled" : ""}>Сказать агенту</button>` : ""}
+    </div>
+    ${ok ? `<p class="pr-cap top">Экран только показывает профиль. Что скажешь агенту, получит agent-dev и внесёт по правилам агента. ${p.changed
+      ? `Пересказ по кнопке: только ${n} без пересказа, ${esc(p.cost.tokensLabel)}, ${esc(p.cost.label)}.` : v.items.length && v.items.every((x) => p.digests.has(x.h)) ? "Пересказ есть у всех строк." : ""}</p>` : ""}
+    ${p.done[all] ? sentNote(p.done[all]) : ""}
+    ${rph ? `<span class="pr-fix-st${rph === "offline" || rph === "error" ? " alert" : ""}" role="status">${STATUS[rph] ? STATUS[rph]() : ""}</span>` : ""}
+    ${p.retellErr ? `<span class="pr-fix-st alert" role="alert" id="pr-retell-err">${ic("warning")}Хаб не принял просьбу о пересказе. Нажми кнопку ещё раз</span>` : ""}
+    ${done && !rts.length ? `<span class="pr-retold" role="status">${ic("check")}Пересказ ${plural(done.n, "строки", "строк", "строк")} попросил у agent-dev, он появится здесь</span>` : ""}
+    ${p.forms[all] ? fixForm(p, all, null) : ""}
+    ${orphans.map((k) => `<div class="pr-orphan"><p class="pr-cap">Этой строки уже нет в профиле: «${esc(p.forms[k].src || "")}»</p>${fixForm(p, k, { h: k, src: p.forms[k].src || "", pin: !!p.forms[k].pin })}</div>`).join("")}
+  </div>`;
 }
 
 export function view(p) {
-  const a = p.view;
+  const v = p.view;
   let body = loadState(p);
   if (!body) {
-    const hits = a.items.filter((it) => matches(it, p.q));
-    if (p.mode === "dates") body = hits.length || (!p.q && (p.draft.added.length || p.sent)) ? dated(hits, p) : noHits(p);
+    if (v.load === "empty") body = `<div class="pr-empty" id="pr-empty"><b>В профиле ${esc(p.agent)} пусто</b><p>Скажи агенту первое правило: его внесёт agent-dev.</p></div>`;
     else {
-      const all = [...a.groups];   // an added line's group shows even when the profile has none yet (an empty profile)
-      for (const x of p.draft.added.concat(p.sent ? p.sent.added : [])) if (!all.some((g) => g[0] === x.group)) all.push(GROUPS.find((g) => g[0] === x.group) || [x.group, x.group]);
-      const groups = all.map(([g, label]) => [g, label, hits.filter((it) => it.group === g)])
-        .filter(([g, , items]) => items.length || (!p.q && (p.draft.added.some((x) => x.group === g) || (p.sent && p.sent.added.some((x) => x.group === g)) || (p.adding && p.adding.group === g))));
-      body = groups.length ? `<div class="pr-list" id="pr-groups">${groups.map(([g, l, items]) => group(g, l, items, p)).join("")}</div>` : noHits(p);
+      const hits = v.items.filter((it) => matches(it, p.q, p.digests.get(it.h)));
+      body = hits.length ? `<div class="pr-list" id="pr-profile">${sections(hits).map((s) => `<section class="pr-sec">
+          <h2><span>${esc(s.sec)}</span><span class="pr-n">${s.items.length}</span></h2>
+          <ul class="pr-items">${s.items.map((it) => lineRow(it, p)).join("")}</ul></section>`).join("")}</div>`
+        : `<div class="pr-empty" id="pr-nothing"><b>Ничего не нашлось по «${esc(p.q)}»</b><p>Попробуй другое слово.</p>
+          <button class="pr-btn soft" type="button" data-act="clear-q">Сбросить поиск</button></div>`;
     }
   }
-  const tools = a.load === "ok" ? `<div class="pr-tools" id="pr-tools"><label class="pr-search"><span class="pr-sr">Поиск по принципам</span>${ic("search")}
-      <input id="pr-q" type="search" placeholder="Поиск по принципам" value="${esc(p.q)}" autocomplete="off">
-      ${p.q ? `<button class="pr-btn sm icon pr-clr" type="button" data-act="clear-q" aria-label="Очистить поиск">${ic("close")}</button>` : ""}</label>
-      <div class="pr-seg" role="tablist" aria-label="Порядок">
-        <button class="pr-segb" role="tab" type="button" data-act="mode" data-id="groups" aria-selected="${p.mode !== "dates"}">По группам</button>
-        <button class="pr-segb" role="tab" type="button" data-act="mode" data-id="dates" aria-selected="${p.mode === "dates"}">По датам</button>
-      </div></div>` : "";
-  return `${head(p)}<div class="pr-body">${topNotes(p)}${tools}${body}</div>${applyBar(p)}`;
+  const tools = v.load === "ok" ? `<div class="pr-tools"><label class="pr-search"><span class="pr-sr">Поиск по профилю</span>${ic("search")}
+      <input id="pr-q" type="search" placeholder="Поиск по профилю" value="${esc(p.q)}" autocomplete="off">
+      ${p.q ? `<button class="pr-btn sm icon pr-clr" type="button" data-act="clear-q" aria-label="Очистить поиск">${ic("close")}</button>` : ""}</label></div>` : "";
+  return `${head(p)}<div class="pr-body">${v.load === "loading" ? "" : top(p)}${tools}${body}</div>`;
 }
