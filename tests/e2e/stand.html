@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Principles stand</title>
+<!-- the hub's own tokens (served from the hub package by run.mjs), then the plugin's stylesheet as the manifest lists it -->
+<link rel="stylesheet" href="/hub/css/tokens.css">
+<link rel="stylesheet" href="/style.css">
+<style>
+  html, body { height: 100%; margin: 0; background: var(--shell); color: var(--foreground); font: 14px/20px var(--font); }
+  .app { display: grid; grid-template-columns: 272px minmax(0, 1fr); gap: 8px; padding: 8px; height: 100%; box-sizing: border-box; }
+  aside { padding: 12px; color: var(--muted-foreground); }
+  aside a { display: block; padding: 10px 8px; border-radius: 8px; color: var(--foreground); text-decoration: none; background: color-mix(in oklch, var(--foreground) 6%, transparent); font-weight: 500; }
+  main { background: var(--background); border-radius: 16px; display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; overflow: hidden; }
+  .head { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--border); min-height: 40px; }
+  #view { overflow: hidden; display: grid; grid-template-rows: minmax(0, 1fr); min-height: 0; }
+  @media (max-width: 720px) { .app { grid-template-columns: minmax(0, 1fr); padding: 0; gap: 0; } aside { display: none; } main { border-radius: 0; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside><a href="#">Принципы</a></aside>
+  <main><div class="head" id="slot-wrap"><div id="slot"></div></div><div id="view" class="ext-view full"></div></main>
+</div>
+<script type="module" src="./fake-hub.js"></script>
+</body>
+</html>
