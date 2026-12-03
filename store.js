@@ -41,6 +41,48 @@ export function makeStore() {
     async all(store) { return (await run(store).catch(() => null)) || [...mem[store].values()]; },
     put(store, value) { return this.swap([[store, value]], []); },
     del(store, key) { return this.swap([], [[store, key]]); },
+    // Take the lines to retell: in ONE transaction over asked+digest, those with no retelling and no fresh «asked» mark get
+    // the mark and are returned. Two tabs (or a reload) opening the screen at once get disjoint answers: a line is asked once.
+    async claim(hs, now, ttl, agent) {
+      const viaMem = () => {
+        const out = [];
+        for (const h of hs) {
+          const a = mem.asked.get(h);
+          if (mem.digest.has(h) || (a && now - (Number(a.ts) || 0) < ttl)) continue;
+          mem.asked.set(h, { key: h, agent, ts: now });
+          out.push(h);
+        }
+        return out;
+      };
+      const d = await db();
+      if (!d || !hs.length) return viaMem();
+      try {
+        const mine = await new Promise((resolve, reject) => {
+          const t = d.transaction(["asked", "digest"], "readwrite");
+          const asked = t.objectStore("asked"), digest = t.objectStore("digest"), got = [];
+          let i = 0;
+          const next = () => {
+            if (i >= hs.length) return;
+            const h = hs[i++];
+            digest.get(h).onsuccess = (e) => {
+              if (e.target.result) return next();
+              asked.get(h).onsuccess = (e2) => {
+                const r = e2.target.result;
+                if (r && now - (Number(r.ts) || 0) < ttl) return next();
+                asked.put({ key: h, agent, ts: now });
+                got.push(h);
+                next();
+              };
+            };
+          };
+          next();
+          t.oncomplete = () => resolve(got);
+          t.onerror = t.onabort = () => reject(t.error);
+        });
+        for (const h of mine) mem.asked.set(h, { key: h, agent, ts: now });
+        return mine;
+      } catch { return viaMem(); }
+    },
     // several changes in one transaction: a message leaving the draft must not leave half of it behind
     async swap(puts, dels) {
       for (const [s, v] of puts) mem[s].set(v.key, v);

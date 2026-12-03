@@ -140,7 +140,45 @@
 .pr .pr-empty b { font-weight: 500; max-width: 100%; overflow-wrap: anywhere; }
 .pr .pr-empty p { margin: 0 0 8px; color: var(--pr-t2); }
 
+/* the view switch «Как есть / Понятно» */
+.pr .pr-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--pr-fill); }
+.pr .pr-seg-b { height: 32px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--pr-t2); cursor: pointer; white-space: nowrap; }
+.pr .pr-seg-b:hover { color: var(--pr-t1); }
+.pr .pr-seg-b[aria-pressed="true"] { background: var(--background); color: var(--pr-t1); font-weight: 500; box-shadow: 0 0 0 1px var(--pr-line-soft); }
+
+/* a retold line is a short card: the retelling large, the line as it is under it; the minor ones paler, after a divider */
+.pr .pr-it.told .pr-it-row { background: var(--pr-fill); margin-bottom: 2px; }
+.pr .pr-it.told .pr-it-row:hover { background: var(--pr-badge); }
+.pr .pr-it.told .pr-told { font: 500 16px/24px var(--font, inherit); letter-spacing: -0.15px; }
+.pr .pr-it.minor .pr-told { font-weight: 400; color: var(--pr-t2); }
+.pr .pr-it.minor .pr-it-row { background: none; }
+.pr .pr-it.minor .pr-it-row:hover { background: var(--pr-hover); }
+.pr .pr-it.minor .pr-tt { opacity: .78; }
+.pr .pr-minor-sep { margin: 8px 0 0; color: var(--pr-t3); font: 500 12px/16px var(--font, inherit); }
+.pr .pr-sub { margin: 12px 0 2px; list-style: none; }
+.pr .pr-sub:first-child { margin-top: 0; }
+.pr .pr-sub h3 { margin: 0; font: 500 14px/20px var(--font, inherit); color: var(--pr-t1); overflow-wrap: anywhere; }
+
+/* «Основа»: what the agent was taught on, before the profile */
+.pr .pr-base { display: flex; flex-direction: column; gap: 12px; padding: 12px 16px; border-radius: 8px; background: var(--pr-fill); }
+.pr .pr-base-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pr .pr-base h2 { margin: 0; font: 500 14px/20px var(--font, inherit); }
+.pr .pr-base h3 { margin: 0 0 4px; color: var(--pr-t2); font: 500 12px/16px var(--font, inherit); }
+.pr .pr-base-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 24px; }
+.pr .pr-base-col { min-width: 0; }
+.pr .pr-base-pk, .pr .pr-base p { margin: 0; }
+.pr .pr-base-pk { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.pr .pr-ver { color: var(--pr-t2); font: 400 12px/16px var(--font, inherit); font-variant-numeric: tabular-nums; }
+.pr .pr-base-list { list-style: none; margin: 0 0 4px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.pr .pr-base-list li { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.pr .pr-base-list li b { font-weight: 500; }
+.pr .pr-base-list li span { color: var(--pr-t2); font: 400 12px/16px var(--font, inherit); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.pr .pr-base-pr li { display: block; white-space: pre-line; }
+.pr .pr-base-more { align-self: flex-start; margin-top: 4px; }
+
 @media (max-width: 720px) {
+  .pr .pr-base-grid { grid-template-columns: 1fr; }
+  .pr .pr-seg-b { height: 40px; }
   .pr .pr-ph { padding: 16px 16px 0; }
   .pr .pr-body { padding: 16px 16px 24px; }
   .pr .pr-it-row { flex-direction: column; gap: 0; padding-bottom: 4px; }
@@ -239,10 +277,29 @@ html.th-clean .pr .pr-fix-st.alert, html.th-clean .pr .pr-err { color: var(--des
 html.th-clean .pr .pr-err { font: 400 var(--c-fs-s)/var(--c-lh-s) var(--font); }
 html.th-clean .pr .pr-empty p { color: var(--c-t2); }
 
+/* the view switch, the cards and «Основа» on the Clean tokens: plates r12 on --c-fill */
+html.th-clean .pr .pr-seg { border-radius: 8px; background: var(--c-fill); }
+html.th-clean .pr .pr-seg-b { height: calc(20px * var(--c-rel)); padding: 0 8px; font: 500 var(--c-fs-s)/var(--c-lh-s) var(--font); color: var(--c-t2); }
+html.th-clean .pr .pr-seg-b[aria-pressed="true"] { background: var(--background); color: var(--c-t1); box-shadow: none; }
+html.th-clean .pr .pr-it.told .pr-it-row { background: var(--c-fill); border-radius: 12px; padding: 2px 12px; }
+html.th-clean .pr .pr-it.told .pr-it-row:hover { background: var(--c-badge); }
+html.th-clean .pr .pr-it.told .pr-told { font: 500 var(--c-fs-l, 16px)/var(--c-lh-l, 24px) var(--font); letter-spacing: 0; }
+html.th-clean .pr .pr-it.minor .pr-it-row { background: none; }
+html.th-clean .pr .pr-it.minor .pr-it-row:hover { background: var(--c-hover); }
+html.th-clean .pr .pr-it.minor .pr-told { font-weight: 400; color: var(--c-t2); }
+html.th-clean .pr .pr-minor-sep { color: var(--c-t3); font: 500 var(--c-fs-s)/var(--c-lh-s) var(--font); }
+html.th-clean .pr .pr-sub h3 { font: 500 var(--c-fs)/var(--c-lh) var(--font); color: var(--c-t1); }
+html.th-clean .pr .pr-base { border-radius: 12px; background: var(--c-fill); }
+html.th-clean .pr .pr-base h2 { font: 500 var(--c-fs)/var(--c-lh) var(--font); color: var(--c-t1); }
+html.th-clean .pr .pr-base h3, html.th-clean .pr .pr-ver, html.th-clean .pr .pr-base-list li span { color: var(--c-t2); font: 500 var(--c-fs-s)/var(--c-lh-s) var(--font); }
+html.th-clean .pr .pr-base-list li span { font-weight: 400; }
+html.th-clean .pr .pr-base .pr-btn.soft { background: var(--card, var(--background)); }
+
 @media (max-width: 720px) {
   html.th-clean .pr .pr-ph { padding: 0 16px; gap: 12px; }
   html.th-clean .pr .pr-tabs-wrap { margin: 0; padding: 2px; }
   html.th-clean .pr .pr-body { padding: 12px 16px 32px; }
+  html.th-clean .pr .pr-seg-b { height: 40px; font: 500 var(--c-fs)/var(--c-lh) var(--font); }
   /* a finger keeps its 40: the look is Clean's, the hit area is the phone's */
   html.th-clean .pr .pr-btn, html.th-clean .pr .pr-btn.sm { height: 40px; font: 500 var(--c-fs)/var(--c-lh) var(--font); }
   html.th-clean .pr .pr-btn.icon, html.th-clean .pr .pr-btn.sm.icon { width: 40px; }

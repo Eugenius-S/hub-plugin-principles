@@ -38,6 +38,7 @@ const hub = {
   async send(body) {
     st = load();
     const cid = body.client_id;
+    window.sendCalls = (window.sendCalls || 0) + 1;   // every try counts: a refused retelling must not loop
     if (!navigator.onLine || st.mode === "offline") return { ok: false, receipt: "unknown", client_id: cid, status: 0 };
     const known = st.msgs.find((m) => m.client_id === cid);
     const take = () => {

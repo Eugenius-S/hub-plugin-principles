@@ -2,11 +2,11 @@
 // (GET /api/profile) only when the screen opens and on «Обновить», shows it as it is and writes nothing to it. «Сказать
 // агенту» sends the owner's word to the agent itself, which changes its profile by its own rules; a pinned (📌) line or one
 // an eval set goes to agent-dev instead, with a rerun of the eval, and the form says so above the field. On a 📌 line the
-// first «Отправить» only warns, the second («Точно отправить») sends. The retelling is agent-dev's, by its button, of the
-// changed lines only, at the price shown: it answers with a post to the plugin channel, kept here by line hash, so an
-// unchanged line is never retold again. The owner's text lives in IndexedDB until the core gives the message an id. Off
-// the screen the plugin does nothing but the button in an agent's header: no timers, no reads, no database.
-import { AGENT_DEV, CHANNEL, changedLines, classify, digestsOf, fixText, isPinned, kbOf, retellBatches, retellCost, routeOf, seqOf, trusted } from "./model.js";
+// first «Отправить» only warns, the second («Точно отправить») sends. The retelling is agent-dev's, of the
+// changed lines only, asked by the screen itself when it opens (and on «Обновить»), never twice for one line: it answers
+// with a post to the plugin channel, kept here by line hash. The owner's text lives in IndexedDB until the core gives the
+// message an id. Off the screen the plugin does nothing but the button in an agent's header: no timers, no reads, no database.
+import { AGENT_DEV, ASK_TTL, CHANNEL, changedLines, classify, digestsOf, fixText, isPinned, kbOf, retellBatches, retellCost, routeOf, seqOf, trusted } from "./model.js";
 import { makeStore } from "./store.js";
 import { ic, view } from "./view.js";
 
@@ -21,13 +21,30 @@ export default function register(hub) {
     prof: {}, loading: {}, fresh: new Set(),          // the profiles read in this opening of the screen
     forms: {}, sent: {}, inflight: {}, done: {}, timers: {}, typing: {},
     digests: new Map(), asked: new Map(), feedLast: 0, pulling: false, retellErr: {},   // agent-dev's retellings by h
-    ui: { agent: null, q: "" },
+    feedOk: false, autoAsked: {}, claiming: {}, retellInfo: {},   // the automatic retelling: once per opening, per agent
+    ui: { agent: null, q: "", mode: null, baseOpen: true, more: {} },
   };
+  // the view of the lines: «plain» (retellings, machinery hidden) or «raw» (the profile as it is); the choice is the owner's
+  // and stays in the browser (hub.option takes only declared options, so a plain localStorage key)
+  const MODE_KEY = "principles.mode";
+  const modeOf = () => {
+    if (!S.ui.mode) {
+      let m = null;
+      try { m = localStorage.getItem(MODE_KEY); } catch {}
+      S.ui.mode = m === "raw" ? "raw" : "plain";
+    }
+    return S.ui.mode;
+  };
+  function setMode(m) {
+    S.ui.mode = m === "raw" ? "raw" : "plain";
+    try { localStorage.setItem(MODE_KEY, S.ui.mode); } catch {}
+  }
 
   // ---- the profile: read once per opening, again only on «Обновить» ----------------------------------------------
   async function load(a) {
     if (S.loading[a]) return;
     S.fresh.add(a);
+    delete S.autoAsked[a];   // a new reading (the opening, «Обновить») may ask for the lines still without a retelling
     const ctl = new AbortController();
     S.loading[a] = ctl;
     const had = ["ok", "empty"].includes(S.prof[a]?.load);
@@ -46,6 +63,7 @@ export default function register(hub) {
     clearTimeout(kill);
     delete S.loading[a];
     S.prof[a] = { ...classify(status, body, a), timeout: late };
+    maybeAuto(a);   // sets the «asking» state before the paint, so the screen never shows a gap
     paint();
   }
 
@@ -96,21 +114,36 @@ export default function register(hub) {
     deliver(key, f.agent, routeOf(f.agent, item), fixText(f.agent, t, item));   // the agent itself; 📌 or eval: agent-dev
   }
 
-  // the retelling: only the lines without one, marked as asked at once, so a second click has nothing to send
+  // The retelling asks itself: when the screen of an agent opens (and after «Обновить») the lines without a retelling go to
+  // agent-dev, only those, once. The marks «asked» are taken in one IndexedDB transaction (store.claim), so a reload or a
+  // second tab does not ask twice; it starts after the channel was read once (a retelling already posted is not asked again).
   const changedOf = (a) => changedLines(S.prof[a]?.items || [], S.digests, S.asked);
-  function retell(a) {
-    const items = changedOf(a);
-    if (!items.length) return;
-    const now = Date.now(), stamp = now.toString(36);
-    delete S.done[`${a}:retell`];
+  function maybeAuto(a) {
+    if (!a || !S.shown || !S.inited || !S.feedOk || wanted() > S.feedLast) return;
+    if (S.autoAsked[a] || S.claiming[a] || S.prof[a]?.load !== "ok" || !changedOf(a).length) return;
+    S.claiming[a] = true;
+    autoRetell(a);
+  }
+  async function autoRetell(a) {
+    const items = changedOf(a), now = Date.now();
     delete S.retellErr[a];
-    for (const x of items) S.asked.set(x.h, now);
-    store.swap(items.map((x) => ["asked", { key: x.h, agent: a, ts: now }]), []);
-    retellBatches(a, items).forEach((b, i) => {
-      const key = `${a}:retell:${stamp}-${i}`;
-      S.forms[key] = { key, agent: a, retell: true, hs: b.hs, msg: b.text, phase: "" };
-      deliver(key, a, AGENT_DEV, b.text, { hs: b.hs });
-    });
+    let mine = [];
+    try { mine = await store.claim(items.map((x) => x.h), now, ASK_TTL, a); } catch { mine = []; }
+    for (const x of items) S.asked.set(x.h, now);   // asked here or by another tab a moment ago: either way not again
+    S.claiming[a] = false;
+    S.autoAsked[a] = true;
+    const take = items.filter((x) => mine.includes(x.h));
+    if (take.length) {
+      const stamp = now.toString(36), batches = retellBatches(a, take);
+      delete S.done[`${a}:retell`];
+      S.retellInfo[a] = { n: take.length, cost: retellCost(kbOf(take), batches.length) };
+      batches.forEach((b, i) => {
+        const key = `${a}:retell:${stamp}-${i}`;
+        S.forms[key] = { key, agent: a, retell: true, hs: b.hs, msg: b.text, phase: "" };
+        deliver(key, a, AGENT_DEV, b.text, { hs: b.hs });
+      });
+    }
+    paint();
   }
   // the core did not take a retelling: its lines count as changed again, the button is back with a note
   function unask(key, rec) {
@@ -218,6 +251,7 @@ export default function register(hub) {
     try { posts = (await hub.feed(S.feedLast)) || []; } catch { posts = null; }
     S.pulling = false;
     if (!posts) return;   // the next snapshot with a newer post tries again
+    S.feedOk = true;
     const got = digestsOf(posts, (p) => trusted(p, S.snap?.sessions));
     const puts = [], dels = [];
     for (const [h, d] of got) {
@@ -230,15 +264,16 @@ export default function register(hub) {
     const moved = last > S.feedLast;
     if (moved) { S.feedLast = last; puts.push(["meta", { key: "feed", last }]); }
     await store.swap(puts, dels);
-    paint();
     if (moved && wanted() > S.feedLast) pull();   // more came while reading
+    else maybeAuto(S.ui.agent);                   // the channel is read: what is still without a retelling may be asked
+    paint();
   }
 
   // ---- the first opening: the database and what was left in it -------------------------------------------------
   async function start() {
     store = makeStore();
     const [draft, sent, digest, asked, meta] = await Promise.all(["draft", "sent", "digest", "asked", "meta"].map((s) => store.all(s)));
-    for (const d of digest) if (d.h) S.digests.set(d.h, { h: d.h, agent: d.agent, group: d.group || "", text: d.text || "", seq: d.seq || 0 });
+    for (const d of digest) if (d.h) S.digests.set(d.h, { h: d.h, agent: d.agent, group: d.group || "", text: d.text || "", weight: d.weight === "minor" ? "minor" : "main", seq: d.seq || 0 });
     for (const x of asked) S.asked.set(x.key, Number(x.ts) || 0);
     S.feedLast = Number(meta.find((m) => m.key === "feed")?.last) || 0;
     for (const d of draft) if (!S.forms[d.key]) S.forms[d.key] = { key: d.key, agent: d.agent, h: d.h, src: d.src || "", pin: !!d.pin, text: d.text || "", err: "", phase: "" };
@@ -266,8 +301,10 @@ export default function register(hub) {
       agents: names.map((n) => ({ name: n, open: Object.values(S.forms).filter((f) => f.agent === n && !f.retell && f.text?.trim()).length })),
       agent: a, view: prof, forms, done: S.done, q: S.ui.q, now: Date.now(),
       reloading: !!S.loading[a] && prof.load !== "loading",
-      digests: S.digests, changed: changed.length, retellErr: !!S.retellErr[a],
-      cost: retellCost(kbOf(changed), changed.length ? retellBatches(a, changed).length : 1),
+      digests: S.digests, retellErr: !!S.retellErr[a], mode: modeOf(), baseOpen: S.ui.baseOpen, more: S.ui.more,
+      claiming: !!S.claiming[a], told: S.retellInfo[a] || null,
+      // the lines still waiting for a retelling (a failed ask, a core that did not take it): the note says «Обновить» asks again
+      waiting: changed.length,
     };
   }
 
@@ -314,7 +351,9 @@ export default function register(hub) {
     switch (t) {
       case "tab": if (n.dataset.id !== a) hub.go("principles", { agent: n.dataset.id }); return;
       case "reload": load(a); return;
-      case "retell": retell(a); return;
+      case "mode": setMode(n.dataset.id); break;
+      case "base-toggle": S.ui.baseOpen = !S.ui.baseOpen; break;
+      case "base-more": S.ui.more[n.dataset.id] = !S.ui.more[n.dataset.id]; break;
       case "fix-open": {
         const h = key.slice(key.lastIndexOf(":") + 1);
         openForm(key, h === "all" ? null : (S.prof[a]?.items || []).find((x) => x.h === h));
@@ -367,13 +406,13 @@ export default function register(hub) {
     show(root) {
       S.shown = true;
       if (S.root !== root) { S.root = root; S.html = ""; wire(root); }
-      S.fresh.clear();   // a new opening reads the profile again, once
+      S.fresh.clear();   // a new opening reads the profile again, once (and may ask for the retelling again)
       (S.init ||= start()).then(paint);
     },
     hide() { S.shown = false; S.html = ""; },
     open(root, params) {
       const a = params?.agent || null;
-      if (a && a !== S.ui.agent) { S.ui.agent = a; S.ui.q = ""; }
+      if (a && a !== S.ui.agent) { S.ui.agent = a; S.ui.q = ""; S.ui.more = {}; }
       paint();
     },
   });

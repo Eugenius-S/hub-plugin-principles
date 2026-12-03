@@ -2,8 +2,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  AGENT_DEV, CHANNEL, WARN, changedLines, classify, dateLabel, digestsOf, display, fixText, isPinned, kbOf, matches, plural,
-  retellBatches, retellCost, routeOf, sections, sourcesOf, trusted, viaAgentDev, warnOf,
+  AGENT_DEV, CHANNEL, WARN, baseOf, blocksOf, changedLines, classify, dateLabel, digestsOf, display, fixText, headingText,
+  isHeading, isPinned, kbOf, matches, ordered, plainText, plural, retellBatches, retellCost, routeOf, sections, sourcesOf,
+  trusted, viaAgentDev, warnOf, weightOf,
 } from "../model.js";
 
 const it = (h, sec, src, extra = {}) => ({ h, sec, pin: false, src, ts: 1764000000, ...extra });
@@ -110,17 +111,23 @@ test("digestsOf: digest posts by h, the latest wins, broken and untrusted are sk
   assert.equal(CHANNEL, "principles");
   const post = (id, by, v) => ({ id, by, text: typeof v === "string" ? v : JSON.stringify(v) });
   const posts = [
-    post("p1", "agent-dev", { kind: "digest", agent: "writer", items: [{ h: "a", group: "Тон", text: "Пишет коротко" }, { h: "b", text: "Без тире" }, { h: "", text: "x" }, { h: "c" }] }),
+    post("p1", "agent-dev", { kind: "digest", agent: "writer", items: [{ h: "a", group: "Тон", text: "Пишет коротко" }, { h: "b", text: "Без тире", weight: "junk" }, { h: "", text: "x" }, { h: "c" }] }),
     post("p2", "writer", { kind: "digest", agent: "writer", items: [{ h: "a", group: "Взлом", text: "чужое" }] }),
     post("p3", "agent-dev", "не json"),
     post("p4", "agent-dev", { kind: "profile", agent: "writer", items: [{ h: "d", text: "сырой профиль" }] }),
-    post("p5", "agent-dev", { kind: "digest", agent: "writer", items: [{ h: "b", group: "Стиль", text: "Без длинных тире" }] }),
+    post("p5", "agent-dev", { kind: "digest", agent: "writer", items: [{ h: "b", group: "Стиль", weight: "minor", text: "Без длинных тире" }] }),
   ];
   const d = digestsOf(posts, (p) => trusted(p, []));
   assert.deepEqual([...d.keys()].sort(), ["a", "b"]);
-  assert.deepEqual(d.get("a"), { h: "a", agent: "writer", group: "Тон", text: "Пишет коротко", seq: 1 });
+  assert.deepEqual(d.get("a"), { h: "a", agent: "writer", group: "Тон", text: "Пишет коротко", weight: "main", seq: 1 });
   assert.equal(d.get("b").text, "Без длинных тире");
   assert.equal(d.get("b").group, "Стиль");
+  // the weight: minor only when said so; none or junk is main
+  assert.equal(d.get("b").weight, "minor");
+  assert.equal(weightOf(undefined), "main");
+  assert.equal(weightOf({ weight: "minor" }), "minor");
+  const junk = digestsOf([post("p1", "agent-dev", { kind: "digest", agent: "w", items: [{ h: "z", weight: "junk", text: "t" }] })], () => true);
+  assert.equal(junk.get("z").weight, "main");
 });
 
 test("changedLines: lines without a retelling and not asked recently", () => {
@@ -171,4 +178,87 @@ test("plural and dateLabel", () => {
   assert.equal(plural(11, "строка", "строки", "строк"), "11 строк");
   assert.equal(dateLabel(null), "без даты");
   assert.equal(dateLabel(Date.UTC(2026, 11, 2, 9) / 1000, Date.UTC(2026, 11, 3)), "2 дек");
+});
+
+test("classify: «Основа» (base) is cleaned; none for a core without the field; package null stays null", () => {
+  const body = (base) => ({ agent: "writer", kb: 1, cap: 90, items: [it("a", "S", "- x")], ...(base === undefined ? {} : { base }) });
+  assert.equal(classify(200, body(), "writer").base, null);                       // an old core
+  assert.equal(classify(200, body("junk"), "writer").base, null);
+  const b = classify(200, body({
+    package: { name: " writer ", version: "1.2.0" },
+    skills: [{ name: "writer:copy", description: "d" }, { name: "" }, "x", { name: "host" }],
+    principles: ["- a", "", 5, "b"],
+    evals: [{ name: "e1", cases: 24 }, { name: "e2", cases: null }, { name: "e3" }, { cases: 3 }],
+  }), "writer").base;
+  assert.deepEqual(b.package, { name: "writer", version: "1.2.0" });
+  assert.deepEqual(b.skills, [{ name: "writer:copy", description: "d" }, { name: "host", description: "" }]);
+  assert.deepEqual(b.principles, ["- a", "b"]);
+  assert.deepEqual(b.evals, [{ name: "e1", cases: 24 }, { name: "e2", cases: null }, { name: "e3", cases: null }]);
+  const none = baseOf({ package: null, skills: [], principles: [], evals: [] });
+  assert.equal(none.package, null);
+  assert.deepEqual(none.evals, []);
+  assert.deepEqual(baseOf({}).skills, []);                                         // a base with no lists is still a base
+});
+
+test("isHeading: a one-line item ending with a colon once the markup is off is a subheading", () => {
+  const h = (src) => isHeading({ src });
+  assert.equal(h("Решения владельца:"), true);
+  assert.equal(h("**Решения владельца:**"), true);
+  assert.equal(h("- Основные правила:"), true);
+  assert.equal(h("- 📌 Главное:"), true);
+  assert.equal(h("## Заголовок:"), true);
+  assert.equal(headingText({ src: "**Решения владельца:**" }), "Решения владельца:");
+  assert.equal(h("Время: 10:00"), false);                                         // a colon inside is not a heading
+  assert.equal(h("Правило, которое объясняется ниже:\n  - пункт"), false);         // several lines: a rule, not a title
+  assert.equal(h(":"), false);
+  assert.equal(h("- :"), false);
+  assert.equal(h(""), false);
+  assert.equal(h("Обычное правило."), false);
+});
+
+test("changedLines: a subheading is never retold", () => {
+  const items = [it("a", "S", "Решения владельца:"), it("b", "S", "- правило")];
+  assert.deepEqual(changedLines(items, new Map(), new Map(), 1e9).map((x) => x.h), ["b"]);
+});
+
+test("blocksOf: the lines between subheadings; the lines before the first one have no heading", () => {
+  const items = [it("0", "S", "- до"), it("1", "S", "Блок:"), it("2", "S", "- a"), it("3", "S", "- b"), it("4", "S", "Другой:"), it("5", "S", "- c")];
+  assert.deepEqual(blocksOf(items).map((x) => [x.head ? x.head.h : null, x.items.map((y) => y.h)]), [[null, ["0"]], ["1", ["2", "3"]], ["4", ["5"]]]);
+  assert.deepEqual(blocksOf([it("1", "S", "Пусто:")]).map((x) => x.items.length), [0]);
+});
+
+test("ordered: main first, then minor; a group stands together; a line with no retelling is main", () => {
+  const items = ["a", "b", "c", "d", "e", "f"].map((h) => it(h, "S", "- " + h));
+  const d = (h, group, weight) => [h, { h, group, weight: weight || "main", text: h }];
+  const digests = new Map([d("a", "x", "minor"), d("b", "y"), d("c", "x"), d("d", "y", "minor"), d("e", "x")]);   // f has none
+  // main: b(y) c(x) e(x) f(none) → groups: y=[b], x=[c,e], f alone; minor: a(x), d(y)
+  assert.deepEqual(ordered(items, digests).map((x) => x.h), ["b", "c", "e", "f", "a", "d"]);
+  assert.deepEqual(ordered(items, new Map()).map((x) => x.h), ["a", "b", "c", "d", "e", "f"]);   // no digests: own order
+  const nog = new Map([["a", { weight: "main", text: "a" }], ["b", { weight: "minor", text: "b" }], ["c", { weight: "main", text: "c" }]]);
+  assert.deepEqual(ordered(items.slice(0, 3), nog).map((x) => x.h), ["a", "c", "b"]);
+});
+
+test("plainText: commands, code, paths and <!-- marks --> go; URLs and plain words stay; nothing human left gives \"\"", () => {
+  assert.equal(plainText("<!-- /specialists:local -->"), "");
+  assert.equal(plainText("`hub send hub`"), "");
+  assert.equal(plainText("```\nhub restart\n```"), "");
+  assert.equal(plainText("Ставь через `hub send hub` по слову владельца"), "Ставь через по слову владельца");
+  assert.equal(plainText("Бриф лежит в ~/.hub-core/briefs/task.md и ничего больше"), "Бриф лежит в и ничего больше");
+  assert.equal(plainText(String.raw`Файл C:\Users\me\a.txt нужен`), "Файл нужен");
+  assert.equal(plainText("Скрипт в modules/watch/watch.py правит это"), "Скрипт в правит это");
+  assert.equal(plainText("Смотри https://example.com/a/b/c тут"), "Смотри https://example.com/a/b/c тут");
+  assert.equal(plainText("Не меняй hub.json без слова (владелец 03.11, m12345)."), "Не меняй hub.json без слова (владелец 03.11, m12345).");
+  assert.equal(plainText("Время: 10:00"), "Время: 10:00");
+  assert.equal(plainText("А / Б"), "А / Б");                                       // a slash between words is not a path
+  assert.equal(plainText("первая\nвторая `cmd`\n`only`"), "первая\nвторая");
+  assert.equal(plainText(""), "");
+  assert.equal(plainText(null), "");
+});
+
+test("retellBatches: the format asks for a weight and tells main from minor", () => {
+  const b = retellBatches("writer", [it("h1", "S", "- Правило")]);
+  assert.match(b[0].text, /"weight":"main\|minor"/);
+  assert.match(b[0].text, /weight: main/);
+  assert.match(b[0].text, /minor, если/);
+  assert.ok(b[0].text.length < 20000);
 });

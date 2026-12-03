@@ -62,14 +62,41 @@ function lines(count, salt) {
 const withH = (items) => items.map((x) => ({ h: sha1(x.src.trim()), ...x }));
 const kb = (items) => Math.round(items.reduce((n, x) => n + new TextEncoder().encode(x.src).length + 1, 0) / 10.24) / 100;
 
+// «Основа» of the core's answer (base): the package, the skills (the package's as '<package>:<skill>', then every skill the host
+// gives the agent), the package's CLAUDE.md lines (some with a «- » mark) and the evals. Real numbers for designer (0.3.6, 43
+// skills, 41 principles, 70 cases); writer has two evals, one without a count; hub-dev has a package and no evals; editor has no
+// package; planner has no base at all (a core older than the field).
+const nameOf = (i) => ["layout", "palette", "grid", "motion", "icons", "type", "export", "review"][i % 8] + (i >= 8 ? `-${Math.floor(i / 8) + 1}` : "");
+const skills = (pkg, own, host) => [
+  ...Array.from({ length: own }, (_, i) => ({ name: `${pkg}:${nameOf(i)}`, description: `Skill ${nameOf(i)} of the ${pkg} package: what it does and when to use it, in one or two sentences of the description.` })),
+  ...Array.from({ length: host }, (_, i) => ({ name: `host-skill-${i + 1}`, description: `A skill the host gave the agent (${i + 1}).` })),
+];
+const principles = (n) => Array.from({ length: n }, (_, i) => `${i % 3 === 0 ? "- " : ""}Package principle ${i + 1}: keep one idea per block and say it in plain words.`);
+const BASE = {
+  writer: { package: { name: "writer", version: "1.2.0" }, skills: skills("writer", 5, 8), principles: ["- Пишет коротко и по делу", "- Один абзац, одна мысль", "Сверяет текст с брифом `hub show`", "- Не пишет пароли в чаты"],
+    evals: [{ name: "writer-evals", cases: 24 }, { name: "tone-check", cases: null }] },
+  designer: { package: { name: "designer", version: "0.3.6" }, skills: skills("designer", 6, 37), principles: principles(41), evals: [{ name: "design-evals", cases: 70 }] },
+  "hub-dev": { package: { name: "hub-developer", version: "0.9.1" }, skills: skills("hub-developer", 2, 1), principles: principles(3), evals: [] },
+  editor: { package: null, skills: [{ name: "korotko-bez-vody", description: "Short answers without the filler." }], principles: [], evals: [] },
+};
+
+// mentor: subheadings (a line ending with a colon, also in bold), machinery (a command, a path, a <!-- mark -->), and the
+// lines the screen must not offer «Сказать агенту» on (the subheadings)
+const MENTOR = [
+  ["Основные правила:", null], ["- Сначала читает бриф целиком и выписывает неясное.", 1], ["- Сдаёт короткий итог и ссылку на файл.", 2],
+  ["**Решения владельца:**", null], ["- Не меняет формат без слова владельца (владелец 04.11, m600001).", 3], ["- 📌 Деньги и сроки не обещает от имени владельца (m600002).", 4],
+  ["Служебное:", null], ["- Бриф кладёт в `~/.hub-core/briefs/task.md` и шлёт через `hub send hub`.", 5], ["- `hub task note \"готово\"`", 6], ["- <!-- /specialists:local -->", null],
+  ["- Итог без воды: главное первой строкой.", 7],
+].map(([src, i], n) => ({ sec: "Правила", pin: false, src, ts: i ? NOW - i * DAY : null }));
+
 export function fixture() {
   const writer = lines(150, 1);
   writer[3].src += " Подробности: https://example.com/a/very/long/address/without/any/spaces/that/must/wrap/inside/the/line/and/not/push/the/buttons/away";
-  const profiles = { writer, designer: lines(12, 2), planner: lines(9, 3), "hub-dev": lines(18, 4), "agent-dev": lines(10, 5) };
+  const profiles = { writer, designer: lines(12, 2), planner: lines(9, 3), "hub-dev": lines(18, 4), "agent-dev": lines(10, 5), mentor: MENTOR };
   for (const k of Object.keys(profiles)) profiles[k] = withH(profiles[k]);
   // the core: a known agent without a file is 200 with kb 0, cap null (a cap of 0), no items; an unknown name is null → 404
-  const profile = (agent) => agent === "editor" ? { agent, kb: 0, cap: null, items: [] }
-    : profiles[agent] ? { agent, kb: kb(profiles[agent]), cap: 90, items: profiles[agent] } : null;
+  const profile = (agent) => agent === "editor" ? { agent, kb: 0, cap: null, items: [], base: BASE.editor }
+    : profiles[agent] ? { agent, kb: kb(profiles[agent]), cap: 90, items: profiles[agent], ...(BASE[agent] ? { base: BASE[agent] } : {}) } : null;
   return {
     now: NOW * 1000,
     profile,
@@ -77,7 +104,7 @@ export function fixture() {
       { name: "hub-dev", role: "agent", state: "idle" }, { name: "writer", role: "agent", state: "idle" },
       { name: "designer", role: "agent", state: "busy" }, { name: "planner", role: "agent", state: "idle" },
       { name: "analyst", role: "agent", state: "idle" }, { name: "editor", role: "agent", state: "asleep" },
-      { name: "agent-dev", role: "agent", state: "idle" },
+      { name: "agent-dev", role: "agent", state: "idle" }, { name: "mentor", role: "agent", state: "idle" },
       { name: "ad-exec", role: "executor", state: "idle", raised_by: "agent-dev" },
       { name: "hd-exec", role: "executor", state: "idle", raised_by: "hub-dev" },
       { name: "stranger", role: "worker", state: "idle" }, { name: "gone-agent", role: "agent", state: "removed" },
