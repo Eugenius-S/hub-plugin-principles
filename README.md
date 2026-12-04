@@ -49,7 +49,9 @@ core gives the message an id: a reload, a closed tab or a lost network loses not
 
 ## The retelling
 
-There is no button: the plugin asks by itself. When the screen of an agent opens (and after «Обновить») and the channel has
+The setting «Пересказывать сам» / «Retell by itself» (Settings → Look, off by default; an Opus turn of agent-dev each time)
+decides who asks. Off: opening the screen asks nothing, the button «Пересказать (N)» in the head asks, once per click. On:
+the plugin asks by itself, as follows. When the screen of an agent opens (and after «Обновить») and the channel has
 been read once, the lines that have no retelling for their exact text (`h`) and were not asked within the last 12 hours
 go to agent-dev in messages of at most 18 000 characters (the core takes 20 000), each line as `h <h>: <the line>`.
 Headings (see below) are not asked.

@@ -14,6 +14,19 @@ const SLOW_MS = 4000, LOAD_MS = 20000, RETRY_MS = 20000, POLL_MS = 3000, TYPE_MS
 const cid = () => "pr-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
 
 export default function register(hub) {
+  // «Пересказывать сам» / «Retell by itself»: off by default. Off: opening the screen asks agent-dev for nothing (a retelling is
+  // a turn on Opus); the lines are retold only by the «Пересказать» button. On: the lines without a retelling go out by themselves.
+  const ru = String(hub.lang || "").startsWith("ru");
+  hub.addOptions?.({
+    title: ru ? "Принципы" : "Principles",
+    options: [{
+      key: "autoRetell", on: false,
+      label: ru ? "Пересказывать сам" : "Retell by itself",
+      hint: ru ? "При открытии экрана агента строки без пересказа сами уходят agent-dev (ход на Opus). Выключено: только по кнопке «Пересказать»"
+        : "Opening an agent's screen sends the lines without a retelling to agent-dev by itself (an Opus turn). Off: only by the «Пересказать» button",
+    }],
+  });
+  const autoOn = () => typeof hub.option === "function" && hub.option("autoRetell") === true;
   hub.addStyle?.("style.css");   // a core before 1.37 ignores "css" in the manifest; for a listed file this adds nothing
   let store = null;
   const S = {
@@ -119,8 +132,16 @@ export default function register(hub) {
   // second tab does not ask twice; it starts after the channel was read once (a retelling already posted is not asked again).
   const changedOf = (a) => changedLines(S.prof[a]?.items || [], S.digests, S.asked);
   function maybeAuto(a) {
+    if (!autoOn()) return;
     if (!a || !S.shown || !S.inited || !S.feedOk || wanted() > S.feedLast) return;
     if (S.autoAsked[a] || S.claiming[a] || S.prof[a]?.load !== "ok" || !changedOf(a).length) return;
+    S.claiming[a] = true;
+    autoRetell(a);
+  }
+  // the button: the same ask, on the owner's click, with the option off (once per click; what is asked is marked)
+  function retellNow(a) {
+    if (!a || !S.shown || !S.inited || !S.feedOk || wanted() > S.feedLast) return;
+    if (S.claiming[a] || S.prof[a]?.load !== "ok" || !changedOf(a).length) return;
     S.claiming[a] = true;
     autoRetell(a);
   }
@@ -304,7 +325,7 @@ export default function register(hub) {
       digests: S.digests, retellErr: !!S.retellErr[a], mode: modeOf(), baseOpen: S.ui.baseOpen, more: S.ui.more,
       claiming: !!S.claiming[a], told: S.retellInfo[a] || null,
       // the lines still waiting for a retelling (a failed ask, a core that did not take it): the note says «Обновить» asks again
-      waiting: changed.length,
+      waiting: changed.length, auto: autoOn(),
     };
   }
 
@@ -351,6 +372,7 @@ export default function register(hub) {
     switch (t) {
       case "tab": if (n.dataset.id !== a) hub.go("principles", { agent: n.dataset.id }); return;
       case "reload": load(a); return;
+      case "retell-now": retellNow(a); paint(); return;
       case "mode": setMode(n.dataset.id); break;
       case "base-toggle": S.ui.baseOpen = !S.ui.baseOpen; break;
       case "base-more": S.ui.more[n.dataset.id] = !S.ui.more[n.dataset.id]; break;

@@ -42,8 +42,11 @@ const server = http.createServer((req, res) => {
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const origin = `http://127.0.0.1:${server.address().port}`;
 const THEME = process.env.THEME || "";   // THEME=clean: the stand under the hub's Clean theme
-const STAND = `${origin}/tests/e2e/stand.html${THEME ? `?theme=${THEME}` : ""}`;
-const q = (s) => `${STAND}${STAND.includes("?") ? "&" : "?"}${s}`;
+// the option «Пересказывать сам» is off by default: the stand turns it on (?auto=1) for the scenarios of the automatic retelling;
+// a scenario of the default passes opts.manual (no auto=1: the plugin's own declared default)
+const standOf = (auto) => `${origin}/tests/e2e/stand.html?${auto ? "auto=1" : "auto=0"}${THEME ? `&theme=${THEME}` : ""}`;
+const STAND = standOf(true);
+const q = (s, auto = true) => `${standOf(auto)}&${s}`;
 
 const browser = await chromium.launch({ headless: true });
 const DESK = { width: 1440, height: 900 }, PHONE = { width: 390, height: 844 };
@@ -82,7 +85,7 @@ async function open(agent = "writer", vp = DESK, opts = {}) {
   page.on("response", (r) => { if (r.status() >= 400 && !r.url().includes("/api/profile") && !r.url().endsWith("/favicon.ico")) page.errors.push(`${r.status()} ${r.url()}`); });
   if (opts.clock) await page.clock.install();
   if (opts.route) await page.route("**/api/profile**", opts.route);
-  await page.goto(`${opts.query ? q(opts.query) : STAND}#/x/principles?agent=${agent}`);
+  await page.goto(`${opts.query ? q(opts.query, !opts.manual) : standOf(!opts.manual)}#/x/principles?agent=${agent}`);
   if (!opts.noWait) await ready(page);
   if (!opts.noWait && !opts.noSettle && !opts.clock && await has(page, "#pr-profile")) await settle(page);
   return { ctx, page };
@@ -340,6 +343,28 @@ test("9 the retelling asks itself when the screen opens: no button, a quiet stat
   ok((await text(page, "#pr-top .pr-retold")).includes("150 строк"), "says what it asked");
   ok(!(await text(page, "#pr-top .pr-cap")).includes("у всех"), "asked is not retold: no «есть у всех»");
   eq((await msgs(page)).length, 0, "no owner's word was sent by the owner");
+  clean(page);
+  await ctx.close();
+});
+
+test("9f the option «Пересказывать сам» is off by default: opening the screen asks agent-dev for nothing; the button asks once, the same request", async () => {
+  const { ctx, page } = await open("writer", DESK, { manual: true, noSettle: true });
+  ok(await page.evaluate(() => window.declared.some((x) => x.key === "autoRetell" && x.on === false && /Пересказывать сам|Retell by itself/.test(x.label))), "declared, off by default");
+  await sleep(1200);   // the channel was read, a retelling would have started by now
+  eq((await retells(page)).length, 0, "opening asked nothing");
+  ok(!(await has(page, "#pr-auto-st")), "no status of asking");
+  const parts = retellBatches("writer", W).length;
+  ok((await text(page, "#pr-retell")).includes("150"), "the button names the lines");
+  await page.locator("#pr-retell").click();
+  await page.waitForFunction(() => stand.state().msgs.length >= 1);
+  await page.waitForSelector("#pr-auto-st", { state: "detached", timeout: 15000 });
+  await sleep(200);
+  eq((await retells(page)).length, parts, `the click asked once (${parts} part(s))`);
+  ok(!(await has(page, "#pr-retell")), "nothing left to retell: no button");
+  await page.reload();
+  await ready(page);
+  await sleep(1200);
+  eq((await retells(page)).length, parts, "a reopening asks nothing more");
   clean(page);
   await ctx.close();
 });

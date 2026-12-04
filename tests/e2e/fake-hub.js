@@ -28,6 +28,13 @@ const hub = {
   addView: (v) => { view = v; },
   addSlot: (name, s) => { if (name === "session.header") slot = s; },
   addStyle: () => {},
+  // the plugin's declared options: the stored choice (localStorage "opt:<key>", the stand's ?auto=1 sets it), else the declared default
+  addOptions: (o) => { window.declared = (window.declared || []).concat(o.options || []); },
+  option: (k) => {
+    const v = localStorage.getItem("opt:" + k);
+    if (v !== null) return v === "1";
+    return !!(window.declared || []).find((x) => x.key === k)?.on;
+  },
   go: (id, p) => { location.hash = `#/x/${id}?` + new URLSearchParams(p); },
   async feed(since = 0) {
     st = load();
@@ -67,6 +74,7 @@ const hub = {
   },
 };
 
+if (new URLSearchParams(location.search).get("auto") === "1") localStorage.setItem("opt:autoRetell", "1");
 register(hub);
 const draw = () => {
   view.render(root, snap());
