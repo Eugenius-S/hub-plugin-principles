@@ -19,7 +19,7 @@ const only = process.argv[2] || "";
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PW_CORE || "playwright-core");
 const { fixture } = await import(pathToFileURL(path.join(here, "fixture.js")).href);
-const { retellCost, retellBatches, fixText, display, sourcesOf, kbOf, AGENT_DEV, WARN } = await import(pathToFileURL(path.join(repo, "model.js")).href);
+const { retellCost, retellBatches, fixText, display, sourcesOf, kbOf, plainText, headingText, AGENT_DEV, WARN } = await import(pathToFileURL(path.join(repo, "model.js")).href);
 const FX = fixture();
 
 if (!fs.existsSync(path.join(hubCss, "tokens.css"))) { console.error(`no tokens.css under ${hubCss}: set HUB_CODE`); process.exit(2); }
@@ -59,9 +59,20 @@ const W = FX.writer;
 // its section heading (no 📌 in the line), one of two lines
 const PLAIN = W[0], PIN = W[2], EVAL = W[5], SECPIN = W.find((x) => x.pin && !x.src.includes("📌")), TWO = W.find((x) => x.src.includes("\n"));
 
-// opts: ctx (a second tab of one browser), query (?hidden=1), route (a handler for /api/profile), clock (fake timers)
+// opts: ctx (a second tab of one browser), query (?hidden=1), route (a handler for /api/profile), clock (fake timers),
+// mode ("raw" by default: the lines as they are; "plain" for the owner's «Понятно»), fake (the fake hub's state before the
+// first load, e.g. {mode: "refused"}), noSettle (do not wait for the automatic retelling to end)
+// The screen retells by itself when it opens: unless a test says noSettle, open() returns when that is over, so the page does
+// not repaint under the test's hands.
 async function open(agent = "writer", vp = DESK, opts = {}) {
+  const fresh = !opts.ctx;
   const ctx = opts.ctx || await browser.newContext({ viewport: vp, locale: "ru-RU", hasTouch: vp.width < 600 });
+  if (fresh) {
+    await ctx.addInitScript(([mode, fake]) => {
+      if (!localStorage.getItem("principles.mode")) localStorage.setItem("principles.mode", mode);
+      if (fake && !localStorage.getItem("fake-hub")) localStorage.setItem("fake-hub", JSON.stringify({ msgs: [], posts: [], mode: "ok", receiptPending: 0, ...fake }));
+    }, [opts.mode ?? "raw", opts.fake || null]);   // mode "": nothing chosen yet, the screen's own default
+  }
   const page = await ctx.newPage();
   page.errors = [];
   page.reqs = [];
@@ -73,9 +84,16 @@ async function open(agent = "writer", vp = DESK, opts = {}) {
   if (opts.route) await page.route("**/api/profile**", opts.route);
   await page.goto(`${opts.query ? q(opts.query) : STAND}#/x/principles?agent=${agent}`);
   if (!opts.noWait) await ready(page);
+  if (!opts.noWait && !opts.noSettle && !opts.clock && await has(page, "#pr-profile")) await settle(page);
   return { ctx, page };
 }
 const ready = (page) => page.waitForSelector("#pr-profile, #pr-empty, #pr-missing, #pr-nocore, #pr-error", { timeout: 8000 });
+// the channel was read once (the automatic retelling starts after it), then the status line «Прошу agent-dev…» is gone
+async function settle(page) {
+  await page.waitForFunction(() => (window.feedReads || 0) >= 1, null, { timeout: 5000 }).catch(() => {});
+  await sleep(250);
+  await page.waitForSelector("#pr-auto-st", { state: "detached", timeout: 15000 });
+}
 const fake = (page) => page.evaluate(() => stand.state());
 const setFake = (page, patch) => page.evaluate((p) => stand.set(p), patch);
 const text = (page, sel) => page.locator(sel).first().innerText();
@@ -100,7 +118,11 @@ async function suggest(page, it, value) {
 }
 const status = (page, it) => text(page, `.pr-fix[data-key="${it ? key(it.h) : key("all")}"] .pr-fix-st`);
 const sentOn = (page, it) => page.waitForSelector(`${line(it)} .pr-sent`, { timeout: 10000 });
-const msgs = async (page) => (await fake(page)).msgs;
+const isRetell = (m) => /Перескажи владельцу/.test(m.text);
+const allMsgs = async (page) => (await fake(page)).msgs;
+const msgs = async (page) => (await allMsgs(page)).filter((m) => !isRetell(m));       // the owner's words to agents
+const retells = async (page) => (await allMsgs(page)).filter(isRetell);               // the automatic requests to agent-dev
+const sendCalls = (page) => page.evaluate(() => window.sendCalls || 0);
 const notFound = (status, body) => (route) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 
 // ---- reading ------------------------------------------------------------------------------------------------------
@@ -299,79 +321,138 @@ test("8b an empty correction is not sent: a hint, the form stays", async () => {
 const digest = (agent, items) => ({ kind: "digest", agent, items });
 const told = (it, t) => ({ h: it.h, group: "Тон", text: t || `Пересказ: ${display(it).slice(0, 30)}` });
 
-test("9 no retelling without the button; «Пересказать изменённые: 150 строк, ≈$» asks agent-dev once, by h, under 20 000", async () => {
-  const { ctx, page } = await open("writer");
-  await suggest(page, PLAIN, "Короче");
-  await sentOn(page, PLAIN);
-  await sleep(500);
-  let m = await msgs(page);
-  ok(!m.some((x) => /Перескажи/.test(x.text)), "no retelling by itself");
-  ok(!(await has(page, ".pr-told")), "lines as they are");
+test("9 the retelling asks itself when the screen opens: no button, a quiet status, one message per part to agent-dev, by h, under 20 000", async () => {
   const parts = retellBatches("writer", W).length, price = retellCost(kbOf(W), parts).label;
-  const b = await text(page, "#pr-retell");
-  ok(b.includes("Пересказать изменённые: 150 строк") && b.includes(price), `the button: ${b} (want ${price})`);
-  await page.dblclick("#pr-retell");
-  await page.waitForSelector("#pr-top .pr-retold");
-  await sleep(300);
-  m = (await msgs(page)).filter((x) => /Перескажи/.test(x.text));
+  const { ctx, page } = await open("writer", DESK, { fake: { mode: "slow" }, noSettle: true });   // a slow core keeps the status on the screen
+  await page.waitForSelector("#pr-auto-st");
+  await page.waitForFunction(() => /Прошу agent-dev/.test(document.querySelector("#pr-auto-st")?.textContent || ""));   // «Готовлю…» first, while the marks are taken
+  const st = await text(page, "#pr-auto-st");
+  ok(/Прошу agent-dev пересказать 150 строк/.test(st) && st.includes(price), `the status: ${st} (want ${price})`);
+  ok(!(await has(page, "#pr-retell")), "no retell button any more");
+  await page.waitForSelector("#pr-auto-st", { state: "detached", timeout: 15000 });
+  await sleep(200);
+  const m = await retells(page);
   eq(m.length, parts, `one message per part (${parts})`);
-  ok(m.every((x) => x.session === AGENT_DEV && x.action === true), "to agent-dev");
+  ok(m.every((x) => x.session === AGENT_DEV && x.action === true), "to agent-dev, the owner's word");
   ok(m.every((x) => x.text.length <= 20000), "each under the core's 20 000");
   ok(W.every((x) => m.some((y) => y.text.includes(`h ${x.h}:`))), "every line by its h");
-  ok(m[0].text.includes("hub post principles") && m[0].text.includes('"kind":"digest"'), "the answer format");
-  ok(!(await has(page, "#pr-retell")), "nothing left to ask: the button is gone");
+  ok(m[0].text.includes("hub post principles") && m[0].text.includes('"kind":"digest"') && m[0].text.includes('"weight":"main|minor"'), "the answer format with the weight");
   ok((await text(page, "#pr-top .pr-retold")).includes("150 строк"), "says what it asked");
   ok(!(await text(page, "#pr-top .pr-cap")).includes("у всех"), "asked is not retold: no «есть у всех»");
+  eq((await msgs(page)).length, 0, "no owner's word was sent by the owner");
   clean(page);
   await ctx.close();
 });
 
-test("9b a retelling posted by agent-dev shows on its lines and lowers the count; one by another session does not", async () => {
+test("9a nothing is asked twice: a reload, «Обновить» with nothing new, a second tab opened at once", async () => {
+  const parts = retellBatches("writer", W).length;
   const { ctx, page } = await open("writer");
+  eq((await retells(page)).length, parts, "asked once on the first opening");
+  await page.reload();
+  await ready(page);
+  await settle(page);
+  eq((await retells(page)).length, parts, "a reload asks nothing again (the marks are in IndexedDB)");
+  await page.click("#pr-reload");
+  await page.waitForFunction(() => document.querySelector("#pr-reload")?.getAttribute("aria-busy") !== "true");
+  await settle(page);
+  eq((await retells(page)).length, parts, "«Обновить» asks nothing: the lines are marked as asked");
+  // two tabs of one browser opening the screen of a fresh agent at once: the lines go once
+  const c2 = await browser.newContext({ viewport: DESK, locale: "ru-RU" });
+  await c2.addInitScript(() => { if (!localStorage.getItem("principles.mode")) localStorage.setItem("principles.mode", "raw"); });
+  const [a, b] = await Promise.all([open("hub-dev", DESK, { ctx: c2, noSettle: true }), open("hub-dev", DESK, { ctx: c2, noSettle: true })]);
+  await settle(a.page);
+  await settle(b.page);
+  await sleep(400);
+  const want = retellBatches("hub-dev", FX.profile("hub-dev").items).length;
+  eq((await retells(a.page)).length, want, `two tabs together asked the ${want} part(s) once`);
+  eq(new Set((await retells(a.page)).map((x) => x.text)).size, want, "no part twice");
+  await c2.close();
+  await ctx.close();
+});
+
+test("9b a retelling posted by agent-dev makes the line a card (retelling large, the line under it); one by another session does not", async () => {
+  const { ctx, page } = await open("writer", DESK, { mode: "plain" });
   await page.evaluate(([a, b]) => stand.post("writer", a) && stand.post("agent-dev", b),
     [digest("writer", [told(W[1], "Чужой пересказ")]), digest("writer", [told(PLAIN, "Пишет коротко для интерфейса"), told(PIN)])]);
   await page.waitForSelector(`${line(PLAIN)} .pr-told`);
   ok((await text(page, `${line(PLAIN)} .pr-told`)).includes("Пишет коротко для интерфейса"), "the retelling");
   ok((await text(page, `${line(PLAIN)} .pr-orig`)).includes(display(PLAIN).slice(0, 20)), "the line itself under it");
   ok((await text(page, `${line(PLAIN)} .pr-grp`)).includes("Тон"), "the group");
+  const sizes = await page.evaluate((sel) => { const r = document.querySelector(sel);
+    return [parseFloat(getComputedStyle(r.querySelector(".pr-told")).fontSize), parseFloat(getComputedStyle(r.querySelector(".pr-orig")).fontSize)]; }, line(PLAIN));
+  ok(sizes[0] >= 15 && sizes[0] > sizes[1], `the retelling is larger than the original: ${sizes}`);
   ok(!(await has(page, `${line(W[1])} .pr-told`)), "a post by writer is not believed");
-  ok((await text(page, "#pr-retell")).includes("148 строк"), "two lines fewer to retell");
+  ok(!(await has(page, "#pr-retell")), "no button, nothing to count");
   await page.evaluate((a) => stand.post("ad-exec", a), digest("writer", [told(W[1], "Пересказ исполнителя agent-dev")]));
   await page.waitForSelector(`${line(W[1])} .pr-told`);
-  ok((await text(page, "#pr-retell")).includes("147 строк"), "an executor of agent-dev is believed");
   await page.fill("#pr-q", "исполнителя agent-dev");
   await page.waitForFunction(() => document.querySelectorAll(".pr-it").length === 1);
   eq(await page.getAttribute(".pr-it", "data-h"), W[1].h, "search finds the retelling");
+  await page.fill("#pr-q", display(W[1]).slice(5, 25));
+  await page.waitForFunction(() => document.querySelectorAll(".pr-it").length >= 1);
+  ok(await has(page, `${line(W[1])}`), "search finds the original under the retelling too");
+  eq((await retells(page)).length, retellBatches("writer", W).length, "nothing new was asked by the posts");
   clean(page);
   await ctx.close();
 });
 
-test("9c the retellings stay after a reload (IndexedDB), nothing asked again", async () => {
-  const { ctx, page } = await open("writer");
+test("9c the retellings stay after a reload (IndexedDB); a changed line is the only one asked again", async () => {
+  const { ctx, page } = await open("writer", DESK, { mode: "plain" });
+  const before = (await retells(page)).length;
   await page.evaluate((a) => stand.post("agent-dev", a), digest("writer", W.slice(0, 149).map((x) => told(x))));
   await page.waitForFunction(() => document.querySelectorAll(".pr-told").length === 149);
-  ok((await text(page, "#pr-retell")).includes("1 строка"), "one left");
   await page.evaluate(() => { const s = stand.state(); s.posts = []; stand.set(s); });   // the feed forgets: only IndexedDB remembers
   await page.reload();
   await ready(page);
+  await settle(page);
   await page.waitForFunction(() => document.querySelectorAll(".pr-told").length === 149);
-  eq((await msgs(page)).length, 0, "nothing asked");
-  ok((await text(page, "#pr-retell")).includes("1 строка"), "still one left");
+  eq((await retells(page)).length, before, "nothing asked after the reload");
+  // one line changes in the profile: a new h, no retelling, no mark → the next opening asks for it alone (the others are known by h)
+  await page.route("**/api/profile**", async (route) => {
+    const r = await route.fetch(), body = await r.json();
+    body.items = body.items.map((x, i) => (i === 0 ? { ...x, h: "ffff" + x.h.slice(4), src: x.src + " Новая правка." } : x));
+    await route.fulfill({ response: r, json: body });
+  });
+  await page.click("#pr-reload");
+  await page.waitForFunction(() => document.querySelector("#pr-reload")?.getAttribute("aria-busy") !== "true");
+  await settle(page);
+  const m = await retells(page);
+  eq(m.length, before + 1, "one more request");
+  ok(m[m.length - 1].text.includes("h ffff") && (m[m.length - 1].text.match(/^h [0-9a-f]+:/gm) || []).length === 1, "for the changed line only: " + m[m.length - 1].text.slice(-300));
   clean(page);
   await ctx.close();
 });
 
-test("9d a retelling the core refused: the lines are not marked, the button comes back", async () => {
-  const { ctx, page } = await open("planner");
-  await setFake(page, { mode: "refused" });
-  await page.click("#pr-retell");
+test("9d a retelling the core refused: the marks are taken off, a note, no loop; «Обновить» asks again", async () => {
+  const { ctx, page } = await open("planner", DESK, { fake: { mode: "refused" } });
   await page.waitForSelector("#pr-retell-err");
-  await page.waitForSelector("#pr-retell:not([disabled])");
-  ok((await text(page, "#pr-retell")).includes("9 строк"), "all lines still to retell");
+  ok((await text(page, "#pr-retell-err")).includes("Обновить"), "the note says what to do");
+  eq((await retells(page)).length, 0, "nothing in the core");
+  eq(await sendCalls(page), 1, "tried once");
+  await sleep(1500);
+  eq(await sendCalls(page), 1, "no loop of retries");
+  ok(await has(page, "#pr-retell-err"), "the note stays");
   await setFake(page, { mode: "ok" });
-  await page.click("#pr-retell");
-  await page.waitForSelector("#pr-top .pr-retold");
-  eq((await msgs(page)).filter((x) => /Перескажи/.test(x.text)).length, 1, "asked once");
+  await page.click("#pr-reload");
+  await page.waitForFunction(() => document.querySelector("#pr-reload")?.getAttribute("aria-busy") !== "true");
+  await settle(page);
+  eq((await retells(page)).length, 1, "«Обновить» asked again, once");
+  eq(await sendCalls(page), 2, "one more try");
+  ok(!(await has(page, "#pr-retell-err")), "the note is gone");
+  clean(page);
+  await ctx.close();
+});
+
+test("9e the core slow or offline at the retelling: the status stays quiet, nothing is lost, it goes when the network is back", async () => {
+  const { ctx, page } = await open("planner", DESK, { fake: { mode: "offline" }, noSettle: true });
+  await page.waitForFunction(() => /Нет сети/.test(document.querySelector(".pr-top")?.innerText || ""), null, { timeout: 8000 });
+  eq((await retells(page)).length, 0, "nothing in the core yet");
+  await setFake(page, { mode: "ok" });
+  await page.evaluate(() => dispatchEvent(new Event("online")));
+  await page.waitForFunction(() => stand.state().msgs.length === 1, null, { timeout: 8000 });
+  eq((await retells(page)).length, 1, "one request after the network is back");
+  await settle(page);
+  clean(page);
   await ctx.close();
 });
 
@@ -463,7 +544,7 @@ test("16 tab closed mid-send, the core took it: a new tab shows «ушло», no
   const { ctx, page } = await open("writer");
   await setFake(page, { mode: "hang" });
   await suggest(page, PLAIN, "Вкладку закрыли");
-  await page.waitForFunction(() => stand.state().msgs.length === 1);
+  await page.waitForFunction(() => stand.state().msgs.filter((m) => !/Перескажи владельцу/.test(m.text)).length === 1);
   ok(await page.evaluate(() => document.documentElement.getAttribute("data-hub-hold") === "principles"), "the page holds a restart while sending");
   await setFake(page, { mode: "ok" });
   await page.close();
@@ -490,6 +571,9 @@ test("17 tab closed before the core got it: the text is back, nothing went", asy
 test("18 performance: one /api/profile per opening; 60 s, snapshots and typing add none; «Обновить» reads again", async () => {
   const { ctx, page } = await open("writer", DESK, { clock: true });
   eq(page.reqs.length, 1, "one read on opening");
+  // the fake timers hold the fake hub's own delays: let the automatic retelling finish first, so it does not repaint under us
+  for (let i = 0; i < 6; i++) { await page.clock.runFor(500); await sleep(150); }
+  await page.waitForSelector("#pr-auto-st", { state: "detached", timeout: 10000 });
   for (let i = 0; i < 5; i++) await page.evaluate(() => stand.redraw());
   const ta = await openFix(page, PLAIN);
   await ta.pressSequentially("печатаю", { delay: 5 });
@@ -546,7 +630,7 @@ test("21 an agent without a file (200, kb 0, cap null): «пусто», no retel
   ok((await text(page, "#pr-empty")).includes("пусто"), "the empty note");
   const sum = await text(page, "#pr-sum");
   ok(sum.includes("0 строк") && !sum.includes(" из "), `no cap shown: ${sum}`);
-  ok(!(await has(page, "#pr-retell")), "nothing to retell");
+  ok(!(await has(page, "#pr-auto-st")) && (await retells(page)).length === 0, "nothing to retell, nothing asked");
   await page.click("#pr-fix-all");
   await page.fill(`textarea[data-key="${key("all", "editor")}"]`, "Заведи раздел Профиль");
   await page.click(`[data-act="fix-send"][data-key="${key("all", "editor")}"]`);
@@ -574,7 +658,7 @@ test("23 phone 390: tabs scroll, the per-line button shows, buttons ≥ 40 high"
   const b = await page.locator(`${line(PLAIN)} [data-act="fix-open"]`).boundingBox();
   ok(b && b.height >= 40, `a finger-sized button: ${b && b.height}`);
   ok(await page.locator(`${line(PLAIN)} [data-act="fix-open"]`).isVisible(), "visible without hover");
-  for (const sel of ["#pr-reload", "#pr-fix-all", "#pr-retell"]) {
+  for (const sel of ["#pr-reload", "#pr-fix-all", "#pr-mode-raw", "#pr-mode-plain"]) {
     const x = await page.locator(sel).boundingBox();
     ok(x && x.height >= 40, `${sel} ≥ 40: ${x && x.height}`);
   }
@@ -593,13 +677,216 @@ test("T the button in an agent's header opens its principles; not on other sessi
   await ctx.close();
 });
 
+// ---- weight, the two views, the base, subheadings ---------------------------------------------------------------------------
+const secOf = (page, name) => page.locator(".pr-sec", { has: page.locator(`h2 span:first-child:text-is("${name}")`) });
+const PROF = W.filter((x) => x.sec === "Профиль");
+const withWeight = (it, weight, t) => ({ ...told(it, t), ...(weight ? { weight } : {}) });
+
+test("24 weight: the main lines first, the minor ones after a divider and paler; no weight is main; «Как есть» keeps the profile's order", async () => {
+  const { ctx, page } = await open("writer", DESK, { mode: "plain" });
+  const order = async () => secOf(page, "Профиль").locator(".pr-it").evaluateAll((els) => els.map((e) => e.dataset.h));
+  const own = await order();
+  eq(own, PROF.map((x) => x.h), "no retellings yet: the profile's own order");
+  await page.evaluate((a) => stand.post("agent-dev", a), digest("writer", [
+    withWeight(PROF[0], "minor", "Пример к правилу про тексты"), withWeight(PROF[1], "main", "Тон и ясность строк"),
+    withWeight(PROF[2], undefined, "Пересказ без веса"), withWeight(PROF[3], "minor", "Ещё одна деталь"),
+  ]));
+  await page.waitForSelector(`${line(PROF[0])}.minor`);
+  const now = await order();
+  eq(now.slice(-2), [PROF[0].h, PROF[3].h], "the minor ones are last, in their own order");
+  eq(now.slice(0, 2), [PROF[1].h, PROF[2].h], "the main ones are first, in their own order");
+  ok(now.indexOf(PROF[1].h) < now.indexOf(PROF[0].h) && now.indexOf(PROF[2].h) < now.indexOf(PROF[0].h), "main before minor");
+  ok(!(await has(page, `${line(PROF[2])}.minor`)), "a retelling with no weight is main");
+  eq(await secOf(page, "Профиль").locator(".pr-minor-sep").count(), 1, "one divider «Второстепенное»");
+  eq((await text(page, ".pr-minor-sep")).trim(), "Второстепенное", "its words");
+  const lead = await secOf(page, "Профиль").locator(".pr-it, .pr-minor-sep").evaluateAll((els) => els.findIndex((e) => e.classList.contains("pr-minor-sep")));
+  eq(lead, now.length - 2, "the divider stands right before the minor lines");
+  const look = await page.evaluate(([mn, mj]) => {
+    const f = (h, s) => getComputedStyle(document.querySelector(`.pr-it[data-h="${h}"] ${s}`));
+    return { op: [f(mn, ".pr-tt").opacity, f(mj, ".pr-tt").opacity].map(Number), col: [f(mn, ".pr-told").color, f(mj, ".pr-told").color] };
+  }, [PROF[0].h, PROF[1].h]);
+  ok(look.op[0] < look.op[1] && look.col[0] !== look.col[1], `the minor line is paler: ${JSON.stringify(look)}`);
+  await page.click("#pr-mode-raw");
+  await page.waitForFunction(() => !document.querySelector(".pr-told"));
+  eq(await order(), PROF.map((x) => x.h), "«Как есть»: the profile's order, no divider");
+  ok(!(await has(page, ".pr-minor-sep")), "no divider in «Как есть»");
+  clean(page);
+  await ctx.close();
+});
+
+test("25 «Как есть» / «Понятно»: the default is «Понятно», the choice stays after a reload and in a new tab, lines as they are in «Как есть»", async () => {
+  const { ctx, page } = await open("writer", DESK, { mode: "" });
+  eq(await page.getAttribute("#pr-mode-plain", "aria-pressed"), "true", "«Понятно» is the default");
+  eq(await page.getAttribute("#pr-mode-raw", "aria-pressed"), "false", "«Как есть» is off");
+  await page.evaluate((a) => stand.post("agent-dev", a), digest("writer", [told(PLAIN, "Пишет коротко для интерфейса")]));
+  await page.waitForSelector(`${line(PLAIN)} .pr-told`);
+  await page.click("#pr-mode-raw");
+  eq(await page.getAttribute("#pr-mode-raw", "aria-pressed"), "true", "the switch moved");
+  ok(!(await has(page, ".pr-told")), "no retellings in «Как есть»");
+  eq(await text(page, `${line(PLAIN)} .pr-tt`), display(PLAIN), "the line as it is in the profile");
+  eq(await page.evaluate(() => localStorage.getItem("principles.mode")), "raw", "remembered in the browser");
+  await page.reload();
+  await ready(page);
+  eq(await page.getAttribute("#pr-mode-raw", "aria-pressed"), "true", "«Как есть» after a reload");
+  const two = await open("writer", DESK, { ctx });
+  eq(await two.page.getAttribute("#pr-mode-raw", "aria-pressed"), "true", "«Как есть» in a new tab");
+  await two.page.click("#pr-mode-plain");
+  await two.page.waitForSelector(`${line(PLAIN)} .pr-told`);
+  await page.reload();
+  await ready(page);
+  eq(await page.getAttribute("#pr-mode-plain", "aria-pressed"), "true", "«Понятно» chosen in the other tab holds");
+  ok((await text(page, `${line(PLAIN)} .pr-told`)).includes("Пишет коротко"), "the retelling is back");
+  clean(page);
+  await ctx.close();
+});
+
+test("26 subheadings and machinery: a line ending with a colon is a title without buttons or dates; commands, paths and marks go under the hood in «Понятно»", async () => {
+  const { ctx, page } = await open("mentor", DESK, { mode: "raw" });
+  const titles = await page.locator(".pr-sub h3").allInnerTexts();
+  eq(titles, ["Основные правила:", "Решения владельца:", "Служебное:"], "three titles, the markup is off");
+  eq(await count(page, ".pr-it"), 8, "the other lines");
+  eq(await count(page, ".pr-sub button, .pr-sub .pr-date, .pr-sub .pr-srcn, .pr-sub [data-act]"), 0, "a title has no «Сказать агенту», no date, no source");
+  eq(await count(page, '.pr-it [data-act="fix-open"]'), 8, "every real line has its button");
+  eq(await count(page, '[data-act="fix-open"]'), 9, "and the general one");
+  const m = await retells(page);
+  eq(m.length, 1, "one request");
+  eq((m[0].text.match(/^h [0-9a-f]+:/gm) || []).length, 8, "the titles are not retold: eight lines only");
+  ok(!/^h [0-9a-f]+: .*:\s*$/m.test(m[0].text), "no title among the asked lines");
+  ok((await text(page, ".pr-sub + .pr-it .pr-tt")).includes("Сначала читает бриф"), "the line stands under its title");
+  const mach = MENTOR_ITEM("task.md"), cmd = MENTOR_ITEM("hub task note"), mark = MENTOR_ITEM("specialists:local");
+  ok(await has(page, line(mach)) && await has(page, line(cmd)) && await has(page, line(mark)), "«Как есть» shows the machinery");
+  await page.click("#pr-mode-plain");
+  await page.waitForFunction(() => !document.querySelector('.pr-it[data-h]') || document.querySelectorAll(".pr-it").length < 8);
+  eq(await count(page, ".pr-it"), 6, "«Понятно»: the command and the mark are hidden, nothing human in them");
+  ok(!(await has(page, line(cmd))) && !(await has(page, line(mark))), "both are gone");
+  const t = await text(page, `${line(mach)} .pr-tt`);
+  ok(t.includes("Бриф кладёт") && !t.includes("`") && !t.includes("~/.hub-core") && !t.includes("hub send"), `the line without its machinery: ${t}`);
+  eq(t, plainText(display(mach)), "by the model's rule");
+  ok(!(await text(page, "#pr-profile")).includes("<!--"), "no marks on the screen");
+  ok((await text(page, `${line(MENTOR_ITEM("Деньги и сроки"))} .pr-tt`)).startsWith("📌"), "a pinned line keeps its 📌");
+  eq((await page.locator(".pr-sub h3").allInnerTexts()).length, 3, "the titles stay");
+  await page.fill("#pr-q", "Решения владельца");
+  await page.waitForFunction(() => document.querySelectorAll(".pr-it").length === 2);
+  eq(await count(page, ".pr-sub"), 1, "a hit in a title shows its whole block");
+  clean(page);
+  await ctx.close();
+});
+function MENTOR_ITEM(part) { return FX.profile("mentor").items.find((x) => x.src.includes(part)); }
+
+async function baseOf(page, id) { return (await text(page, id)).replace(/\s+/g, " ").trim(); }
+test("27 «Основа»: the first block; package, skills, principles, evals; with base, without base, empty evals, package null", async () => {
+  // writer: a package, 5 + 8 skills, 4 principles with marks, two evals
+  const { ctx, page } = await open("writer", DESK, { mode: "raw" });
+  ok(await page.evaluate(() => !!(document.querySelector("#pr-base").compareDocumentPosition(document.querySelector("#pr-profile")) & Node.DOCUMENT_POSITION_FOLLOWING)), "the base is above the profile");
+  ok(await page.evaluate(() => !!(document.querySelector(".pr-tools").compareDocumentPosition(document.querySelector("#pr-base")) & Node.DOCUMENT_POSITION_FOLLOWING)), "after the search");
+  const pk = await baseOf(page, "#pr-base-package");
+  ok(pk.includes("writer") && pk.includes("1.2.0"), `the package: ${pk}`);
+  const ev = await baseOf(page, "#pr-base-evals");
+  ok(ev.includes("writer-evals") && ev.includes("24 кейса") && ev.includes("tone-check"), `the evals: ${ev}`);
+  eq(await count(page, "#pr-base-skills li"), 5, "the package's skills first");
+  ok((await baseOf(page, "#pr-base-skills")).includes("writer:layout") && (await baseOf(page, "#pr-base-skills")).includes("Skill layout of the writer package"), "name and description");
+  eq((await text(page, "#pr-base-skills .pr-base-more")).trim(), "Ещё 8 скиллов", "the host's skills are behind a line");
+  await page.click("#pr-base-skills .pr-base-more");
+  eq(await count(page, "#pr-base-skills li"), 13, "opened: 5 + 8");
+  eq((await text(page, "#pr-base-skills .pr-base-more")).trim(), "Свернуть", "can be folded");
+  await page.click("#pr-base-skills .pr-base-more");
+  eq(await count(page, "#pr-base-skills li"), 5, "folded");
+  const pr = await page.locator("#pr-base-principles li").allInnerTexts();
+  eq(pr.length, 4, "four principles");
+  ok(pr.every((s) => !/^\s*[-*+]\s/.test(s)), `no dash in front: ${JSON.stringify(pr)}`);
+  eq(pr[0], "Пишет коротко и по делу", "the dash is off");
+  ok(pr[2].includes("`hub show`"), "«Как есть» keeps the code");
+  await page.click("#pr-mode-plain");
+  await page.waitForFunction(() => !/`hub show`/.test(document.querySelector("#pr-base-principles").innerText));
+  eq((await page.locator("#pr-base-principles li").allInnerTexts())[2], "Сверяет текст с брифом", "«Понятно» takes the code off");
+  // folding the whole block
+  await page.click("#pr-base-toggle");
+  ok(!(await has(page, "#pr-base-package")), "folded");
+  eq(await page.getAttribute("#pr-base-toggle", "aria-expanded"), "false", "aria-expanded says so");
+  await page.click("#pr-base-toggle");
+  ok(await has(page, "#pr-base-package"), "opened again");
+  // a search looks through the profile only
+  await page.fill("#pr-q", "канцелярит");
+  await page.waitForFunction(() => !document.querySelector("#pr-base"));
+  await page.fill("#pr-q", "");
+  await page.waitForSelector("#pr-base");
+  clean(page);
+  await ctx.close();
+});
+
+test("27b «Основа»: 43 skills of the designer behind «Ещё 37», 41 principles; hub-dev with no evals; editor with no package; planner with no base", async () => {
+  let { ctx, page } = await open("designer", DESK, { mode: "raw" });
+  ok((await baseOf(page, "#pr-base-package")).includes("designer") && (await baseOf(page, "#pr-base-package")).includes("0.3.6"), "the package and its version");
+  ok((await baseOf(page, "#pr-base-evals")).includes("design-evals") && (await baseOf(page, "#pr-base-evals")).includes("70 кейсов"), "70 cases");
+  eq(await count(page, "#pr-base-skills li"), 6, "the package's six");
+  eq((await text(page, "#pr-base-skills .pr-base-more")).trim(), "Ещё 37 скиллов", "the rest is behind a line");
+  await page.click("#pr-base-skills .pr-base-more");
+  eq(await count(page, "#pr-base-skills li"), 43, "all 43");
+  eq(await count(page, "#pr-base-principles li"), 6, "six principles on the screen");
+  eq((await text(page, "#pr-base-principles .pr-base-more")).trim(), "Ещё 35", "of 41");
+  await page.click("#pr-base-principles .pr-base-more");
+  eq(await count(page, "#pr-base-principles li"), 41, "all 41");
+  await ctx.close();
+
+  ({ ctx, page } = await open("hub-dev", DESK, { mode: "raw" }));
+  ok((await baseOf(page, "#pr-base-package")).includes("hub-developer"), "the package");
+  eq((await text(page, "#pr-base-evals .pr-cap")).trim(), "Эвалов нет", "no evals is said, not left empty");
+  await ctx.close();
+
+  ({ ctx, page } = await open("editor", DESK, { mode: "raw" }));
+  eq((await text(page, "#pr-base-package .pr-cap")).trim(), "Своего пакета нет", "no package");
+  ok((await baseOf(page, "#pr-base-skills")).includes("korotko-bez-vody"), "its skills show anyway");
+  eq((await text(page, "#pr-base-evals .pr-cap")).trim(), "Эвалов нет", "no evals");
+  ok(await has(page, "#pr-empty"), "the empty profile is as before");
+  await ctx.close();
+
+  ({ ctx, page } = await open("planner", DESK, { mode: "raw" }));
+  eq((await text(page, "#pr-base-none")).trim(), "Основа появится с обновлением хаба", "an old core: one quiet line");
+  ok(!(await has(page, "#pr-base-package")), "no empty columns");
+  eq(await count(page, ".pr-it"), 9, "the rest of the screen works");
+  await page.click("#pr-fix-all");
+  await page.fill(`textarea[data-key="${key("all", "planner")}"]`, "Проверка без основы");
+  await page.click(`[data-act="fix-send"][data-key="${key("all", "planner")}"]`);
+  await page.waitForSelector("#pr-top .pr-sent");
+  clean(page);
+  await ctx.close();
+});
+
+test("27c phone 390 and a long base: no sideways scroll, the switch fingers-sized", async () => {
+  const { ctx, page } = await open("designer", PHONE, { mode: "plain" });
+  await page.click("#pr-base-skills .pr-base-more");
+  const wide = await page.evaluate(() => document.querySelector(".pr").scrollWidth > document.querySelector(".pr").clientWidth + 1);
+  ok(!wide, "no sideways scroll");
+  const b = await page.locator("#pr-mode-plain").boundingBox();
+  ok(b && b.height >= 40, `the switch: ${b && b.height}`);
+  clean(page);
+  await ctx.close();
+});
+
 // ---- snapshots --------------------------------------------------------------------------------------------------------
 test("S snapshots 1440 and 390", async () => {
   if (!shots) return;
   fs.mkdirSync(shots, { recursive: true });
+  const pre = THEME ? `${THEME}-` : "";
   for (const [vp, tag] of [[DESK, "1440"], [PHONE, "390"]]) {
-    const { ctx, page } = await open("writer", vp);
-    await page.screenshot({ path: path.join(shots, `profile-${tag}.png`) });
+    // the two views of the same agent: «Понятно» with the retellings, «Как есть» as the profile is written
+    for (const [mode, name] of [["plain", "plain"], ["raw", "raw"]]) {
+      const { ctx, page } = await open("designer", vp, { mode });
+      if (mode === "plain") {
+        const D = FX.profile("designer").items;
+        await page.evaluate((a) => stand.post("agent-dev", a), digest("designer", D.slice(0, 14).map((x, i) => ({
+          ...told(x, i % 2 ? "Отвечает за тон и ясность каждого экрана" : "Сначала понять задачу, потом рисовать"), ...(i > 9 ? { weight: "minor" } : {}),
+        }))));
+        await page.waitForSelector(".pr-told");
+      }
+      await page.evaluate(() => document.querySelector(".pr").scrollTo(0, 0));
+      await page.screenshot({ path: path.join(shots, `${pre}${name}-${tag}.png`) });
+      await page.evaluate(() => { const s = document.querySelector(".pr-sec"); document.querySelector(".pr").scrollTo(0, s.getBoundingClientRect().top - 80 + document.querySelector(".pr").scrollTop); });
+      await page.screenshot({ path: path.join(shots, `${pre}${name}-lines-${tag}.png`) });
+      await ctx.close();
+    }
+    const { ctx, page } = await open("writer", vp, { mode: "raw" });
+    await page.screenshot({ path: path.join(shots, `${pre}profile-${tag}.png`) });
     const ta = await openFix(page, PLAIN);
     await ta.fill("Короче, без примера");
     await page.locator(`.pr-fix[data-key="${key(PLAIN.h)}"]`).scrollIntoViewIfNeeded();
@@ -617,20 +904,16 @@ test("S snapshots 1440 and 390", async () => {
     await sleep(700);
     await page.click(`[data-act="fix-send"][data-key="${key(PIN.h)}"]`);
     await sentOn(page, PIN);
-    await page.evaluate((a) => stand.post("agent-dev", a), digest("writer", W.slice(0, 12).map((x, i) => told(x, i % 2 ? "Отвечает за тон и ясность каждой строки текста" : "Сначала понять задачу, потом писать"))));
-    await page.waitForSelector(`${line(PLAIN)} .pr-told`);
-    await page.evaluate(() => document.querySelector(".pr").scrollTo(0, 0));
-    await page.screenshot({ path: path.join(shots, `retold-${tag}.png`) });
-    await page.click("#pr-retell");
-    await page.waitForSelector("#pr-top .pr-retold");
-    await page.screenshot({ path: path.join(shots, `retell-asked-${tag}.png`) });
     await ctx.close();
-    const none = await open("editor", vp);
-    await none.page.screenshot({ path: path.join(shots, `empty-${tag}.png`) });
+    const none = await open("editor", vp, { mode: "raw" });
+    await none.page.screenshot({ path: path.join(shots, `${pre}empty-${tag}.png`) });
     await none.ctx.close();
-    const old = await open("writer", vp, { route: notFound(404, { error: "Нет такой страницы" }) });
-    await old.page.screenshot({ path: path.join(shots, `old-hub-${tag}.png`) });
+    const old = await open("writer", vp, { mode: "raw", route: notFound(404, { error: "Нет такой страницы" }) });
+    await old.page.screenshot({ path: path.join(shots, `${pre}old-hub-${tag}.png`) });
     await old.ctx.close();
+    const noBase = await open("planner", vp, { mode: "raw" });
+    await noBase.page.screenshot({ path: path.join(shots, `${pre}no-base-${tag}.png`) });
+    await noBase.ctx.close();
   }
 });
 

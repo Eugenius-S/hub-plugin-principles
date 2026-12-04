@@ -23,11 +23,26 @@ export function classify(status, body, agent) {
     const items = body.items.filter((x) => isObj(x) && x.h && typeof x.src === "string")
       .map((x) => ({ h: String(x.h), sec: String(x.sec || ""), pin: !!x.pin, src: x.src, ts: Number(x.ts) || null }));
     const kb = Number(body.kb) > 0 ? Number(body.kb) : kbOf(items);
-    return { load: items.length ? "ok" : "empty", agent: body.agent || agent, items, kb, cap: Number(body.cap) || null };
+    return { load: items.length ? "ok" : "empty", agent: body.agent || agent, items, kb, cap: Number(body.cap) || null, base: baseOf(body.base) };
   }
   if (status === 404 && isObj(body) && body.agent) return { load: "missing", agent, items: [] };
   if (status === 404 || status === 200) return { load: "nocore", agent, items: [] };
   return { load: "error", agent, items: [], status: status || 0 };
+}
+
+// «Основа» from the same answer: "base": {package: {name, version}|null, skills: [{name, description}], principles: [string],
+// evals: [{name, cases: number|null}]}. A core older than the field gives none: null here (the screen says it comes with the
+// hub's update); a present field is cleaned of broken entries, package null stays null (an agent without a package).
+export function baseOf(b) {
+  if (!isObj(b)) return null;
+  const pk = isObj(b.package) && str(b.package.name).trim() ? { name: b.package.name.trim(), version: str(b.package.version).trim() } : null;
+  const list = (v) => (Array.isArray(v) ? v : []);
+  return {
+    package: pk,
+    skills: list(b.skills).filter((s) => isObj(s) && str(s.name).trim()).map((s) => ({ name: s.name.trim(), description: str(s.description).trim() })),
+    principles: list(b.principles).filter((s) => typeof s === "string" && s.trim()).map((s) => s.trim()),
+    evals: list(b.evals).filter((e) => isObj(e) && str(e.name).trim()).map((e) => ({ name: e.name.trim(), cases: Number.isFinite(Number(e.cases)) && e.cases !== null ? Number(e.cases) : null })),
+  };
 }
 
 // the item as it is in the profile, without the list mark and the indent of its continuation lines; a pinned item shows
@@ -93,16 +108,79 @@ export function digestsOf(posts, isTrusted, into = new Map()) {
       if (!isObj(x) || !str(x.h) || !str(x.text).trim()) continue;
       const old = into.get(x.h);
       if (old && old.seq > seq) continue;
-      into.set(x.h, { h: x.h, agent: v.agent, group: str(x.group).trim(), text: x.text.trim(), seq });
+      into.set(x.h, { h: x.h, agent: v.agent, group: str(x.group).trim(), text: x.text.trim(), weight: x.weight === "minor" ? "minor" : "main", seq });
     }
   }
   return into;
 }
 
-// the lines to retell: no retelling for this exact text (h) yet and not asked within ASK_TTL (agent-dev may still answer)
+// the weight of a retold line: "main" (the essence of the rule) or "minor" (an example, a detail); none given is main
+export const weightOf = (digest) => (digest && digest.weight === "minor" ? "minor" : "main");
+
+// A subheading: a one-line item whose text ends with a colon once the markup is taken off («Решения владельца:»,
+// «**Основные правила:**»). It is a title of the lines under it: no retelling, no «Сказать агенту», no date.
+const MARKUP = /^[\s*_`~#>📌-]+|[\s*_`~#>📌-]+$/gu;
+export function headingText(item) {
+  const lines = String(item?.src || "").split("\n").map((l) => l.trim()).filter(Boolean);
+  if (lines.length !== 1) return "";
+  const t = lines[0].replace(/^[-*+]\s+/, "").replace(MARKUP, "");
+  return t.length > 1 && t.endsWith(":") ? t : "";
+}
+export const isHeading = (item) => !!headingText(item);
+
+// the blocks of a section: the lines between its subheadings; the lines before the first one have no heading
+export function blocksOf(items) {
+  const out = [];
+  let cur = null;
+  for (const x of items) {
+    if (isHeading(x)) { cur = { head: x, items: [] }; out.push(cur); continue; }
+    if (!cur) { cur = { head: null, items: [] }; out.push(cur); }
+    cur.items.push(x);
+  }
+  return out;
+}
+
+// the order inside a block: the main lines first, then the minor ones; inside a tier the lines of one group stand together
+// (the group at its first line), a line with no group keeps its own place
+export function ordered(items, digests) {
+  const out = [];
+  for (const w of ["main", "minor"]) {
+    const seen = new Map(), rows = [];
+    for (const x of items) {
+      const d = digests.get(x.h);
+      if (weightOf(d) !== w) continue;
+      if (!d || !d.group) { rows.push([x]); continue; }
+      if (!seen.has(d.group)) { const a = [x]; seen.set(d.group, a); rows.push(a); } else seen.get(d.group).push(x);
+    }
+    out.push(...rows.flat());
+  }
+  return out;
+}
+
+// The «Понятно» view of a line that has no retelling: the commands, code, paths and <!-- marks --> are the machinery, they go
+// under the hood. A line with nothing human left gives "" (the screen hides it). URLs stay.
+const PATH_RE = new RegExp([
+  String.raw`[A-Za-z]:\\[^\s,;)]*[^\s,;).]`,
+  String.raw`%[A-Za-z_]+%\\[^\s,;)]*[^\s,;).]`,
+  String.raw`~\/[^\s,;)]*[^\s,;).]`,
+  String.raw`\.{1,2}\/[^\s,;)]*[^\s,;).]`,
+  String.raw`(?<![\w/:.~])\/[\w.-]*\w(?:\/[\w.-]*\w)+`,
+  String.raw`(?<![\w/:.~])[\w.-]*\w(?:\/[\w.-]*\w){2,}`,
+].join("|"), "g");
+export function plainText(text) {
+  let t = String(text || "").replace(/<!--[\s\S]*?-->/g, " ").replace(/```[\s\S]*?```/g, " ").replace(/`[^`\n]*`/g, " ");
+  t = t.split(/(https?:\/\/\S+)/).map((p, i) => (i % 2 ? p : p.replace(PATH_RE, " "))).join("");
+  t = t.replace(/\(\s*[,;:]?\s*\)|«\s*»|"\s*"/g, " ").replace(/[ \t]+/g, " ").replace(/ +([,.;:!?)])/g, "$1")
+    .replace(/(^|\n) +/g, "$1").replace(/(^|[\s(]|\n)[,;:]+(?=\s)/g, "$1");
+  const out = t.split("\n").map((l) => l.trim()).filter((l) => /[\p{L}\p{N}]/u.test(l.replace(/https?:\/\/\S+/g, "x")));
+  return out.join("\n").trim();
+}
+
+// the lines to retell: no retelling for this exact text (h) yet and not asked within ASK_TTL (agent-dev may still answer);
+// a subheading has nothing to retell
 export const ASK_TTL = 12 * 3600e3;
 export const changedLines = (items, digests, asked, now = Date.now()) =>
-  items.filter((x) => !digests.has(x.h) && !(asked.has(x.h) && now - asked.get(x.h) < ASK_TTL));
+  items.filter((x) => !isHeading(x) && !digests.has(x.h) && !(asked.has(x.h) && now - asked.get(x.h) < ASK_TTL));
 
 // The price of a retelling by agent-dev on Opus: the lines in tokens (≈256 per KB of Russian text), plus ≈30 000 tokens of
 // agent-dev's own context in per message, the retelling out at about half the lines. $4 per 1M in, $20 per 1M out.
@@ -131,7 +209,8 @@ export function retellBatches(agent, items, max = BATCH_MAX) {
   return groups.map((g, i) => ({
     hs: g.map(([x]) => x.h),
     text: `Перескажи владельцу изменённые строки профиля ${agent}${n > 1 ? ` (часть ${i + 1} из ${n})` : ""}: ${g.length} шт. ` +
-      `Ответь постом в канал плагина: hub post ${CHANNEL} '{"kind":"digest","agent":"${agent}","items":[{"h":"<h строки>","group":"<тема в 1-3 слова>","text":"<суть строки одной фразой, простыми словами>"}]}'. ` +
+      `Ответь постом в канал плагина: hub post ${CHANNEL} '{"kind":"digest","agent":"${agent}","items":[{"h":"<h строки>","group":"<тема в 1-3 слова>","weight":"main|minor","text":"<суть строки одной фразой, простыми словами>"}]}'. ` +
+      `weight: main, если это суть правила, без него агент работает хуже; minor, если пример, деталь, история или второстепенное. ` +
       `По элементу на каждую строку ниже, h как в строке. Пост до 20 000 знаков, больше: несколькими постами. Сырые строки профиля в канал не пиши.\n\n` +
       g.map(([, l]) => l).join("\n"),
   }));
