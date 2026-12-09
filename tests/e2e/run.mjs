@@ -349,7 +349,8 @@ test("9 the retelling asks itself when the screen opens: no button, a quiet stat
 
 test("9f the option «Пересказывать сам» is off by default: opening the screen asks agent-dev for nothing; the button asks once, the same request", async () => {
   const { ctx, page } = await open("writer", DESK, { manual: true, noSettle: true });
-  ok(await page.evaluate(() => window.declared.some((x) => x.key === "autoRetell" && x.on === false && /Пересказывать сам|Retell by itself/.test(x.label))), "declared, off by default");
+  ok(!(await page.evaluate(() => window.problems || [])).length, "the page took the option without a problem");
+  ok(await page.evaluate(() => window.declared.some((x) => x.key === "auto-retell" && x.on === false && /Пересказывать сам|Retell by itself/.test(x.label))), "declared, off by default");
   await sleep(1200);   // the channel was read, a retelling would have started by now
   eq((await retells(page)).length, 0, "opening asked nothing");
   ok(!(await has(page, "#pr-auto-st")), "no status of asking");

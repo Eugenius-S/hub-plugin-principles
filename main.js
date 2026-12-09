@@ -20,13 +20,13 @@ export default function register(hub) {
   hub.addOptions?.({
     title: ru ? "Принципы" : "Principles",
     options: [{
-      key: "autoRetell", on: false,
+      key: "auto-retell", on: false,
       label: ru ? "Пересказывать сам" : "Retell by itself",
       hint: ru ? "При открытии экрана агента строки без пересказа сами уходят agent-dev (ход на Opus). Выключено: только по кнопке «Пересказать»"
         : "Opening an agent's screen sends the lines without a retelling to agent-dev by itself (an Opus turn). Off: only by the «Пересказать» button",
     }],
   });
-  const autoOn = () => typeof hub.option === "function" && hub.option("autoRetell") === true;
+  const autoOn = () => typeof hub.option === "function" && hub.option("auto-retell") === true;
   hub.addStyle?.("style.css");   // a core before 1.37 ignores "css" in the manifest; for a listed file this adds nothing
   let store = null;
   const S = {
