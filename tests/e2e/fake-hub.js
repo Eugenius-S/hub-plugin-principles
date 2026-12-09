@@ -29,7 +29,12 @@ const hub = {
   addSlot: (name, s) => { if (name === "session.header") slot = s; },
   addStyle: () => {},
   // the plugin's declared options: the stored choice (localStorage "opt:<key>", the stand's ?auto=1 sets it), else the declared default
-  addOptions: (o) => { window.declared = (window.declared || []).concat(o.options || []); },
+  // as the page does (js/ext.js): a key is [a-z0-9-]+ and a label is a string, else the option is dropped; no title and no valid option is a problem
+  addOptions: (o) => {
+    const ok = (o?.options || []).filter((x) => /^[a-z0-9-]+$/.test(x?.key || "") && typeof x.label === "string");
+    if (!o?.title || !ok.length) { window.problems = (window.problems || []).concat("addOptions: title and options [{ key, label, on }] are required"); return; }
+    window.declared = (window.declared || []).concat(ok);
+  },
   option: (k) => {
     const v = localStorage.getItem("opt:" + k);
     if (v !== null) return v === "1";
@@ -74,7 +79,7 @@ const hub = {
   },
 };
 
-if (new URLSearchParams(location.search).get("auto") === "1") localStorage.setItem("opt:autoRetell", "1");
+if (new URLSearchParams(location.search).get("auto") === "1") localStorage.setItem("opt:auto-retell", "1");
 register(hub);
 const draw = () => {
   view.render(root, snap());
