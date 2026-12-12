@@ -6,6 +6,7 @@ changes its profile by its own rules; only a pinned (📌) line or a line an eva
 with a rerun of the eval. Each line is also retold in plain words by agent-dev on its own (see «The retelling»), and the
 screen starts with the agent's base: its package, skills, principles and evals.
 
+- The screen texts are in Russian only.
 - The screen: `#/x/principles?agent=<name>`, tabs of all agents on top; the way in is the «Принципы» button in the header
   of an agent's session (slot `session.header`, sessions with role `agent` only). Off the screen the plugin does nothing
   else: no requests, no IndexedDB.

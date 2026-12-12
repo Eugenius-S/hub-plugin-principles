@@ -94,6 +94,8 @@ export function trusted(post, sessions) {
   const s = (sessions || []).find((x) => x && x.name === post.by);
   return !!(s && s.raised_by === AGENT_DEV);
 }
+// Is there an agent-dev session on this hub: the pinned lines and the retelling go to it. Unknown (no snapshot yet) counts as yes.
+export const hasAgentDev = (sessions) => !Array.isArray(sessions) || sessions.some((s) => s && s.name === AGENT_DEV && s.state !== "removed");
 export const seqOf = (id) => Number(String(id || "").replace(/^p/, "")) || 0;
 
 // posts (oldest first, as the feed gives them) → Map h → {h, agent, group, text, seq}; a later retelling of a line wins

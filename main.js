@@ -6,7 +6,7 @@
 // changed lines only, asked by the screen itself when it opens (and on «Обновить»), never twice for one line: it answers
 // with a post to the plugin channel, kept here by line hash. The owner's text lives in IndexedDB until the core gives the
 // message an id. Off the screen the plugin does nothing but the button in an agent's header: no timers, no reads, no database.
-import { AGENT_DEV, ASK_TTL, CHANNEL, changedLines, classify, digestsOf, fixText, isPinned, kbOf, retellBatches, retellCost, routeOf, seqOf, trusted } from "./model.js";
+import { AGENT_DEV, ASK_TTL, CHANNEL, changedLines, classify, digestsOf, fixText, hasAgentDev, isPinned, kbOf, retellBatches, retellCost, routeOf, seqOf, trusted } from "./model.js";
 import { makeStore } from "./store.js";
 import { ic, view } from "./view.js";
 
@@ -131,8 +131,9 @@ export default function register(hub) {
   // agent-dev, only those, once. The marks «asked» are taken in one IndexedDB transaction (store.claim), so a reload or a
   // second tab does not ask twice; it starts after the channel was read once (a retelling already posted is not asked again).
   const changedOf = (a) => changedLines(S.prof[a]?.items || [], S.digests, S.asked);
+  const devOn = () => hasAgentDev(S.snap?.sessions);
   function maybeAuto(a) {
-    if (!autoOn()) return;
+    if (!autoOn() || !devOn()) return;
     if (!a || !S.shown || !S.inited || !S.feedOk || wanted() > S.feedLast) return;
     if (S.autoAsked[a] || S.claiming[a] || S.prof[a]?.load !== "ok" || !changedOf(a).length) return;
     S.claiming[a] = true;
@@ -140,7 +141,7 @@ export default function register(hub) {
   }
   // the button: the same ask, on the owner's click, with the option off (once per click; what is asked is marked)
   function retellNow(a) {
-    if (!a || !S.shown || !S.inited || !S.feedOk || wanted() > S.feedLast) return;
+    if (!a || !devOn() || !S.shown || !S.inited || !S.feedOk || wanted() > S.feedLast) return;
     if (S.claiming[a] || S.prof[a]?.load !== "ok" || !changedOf(a).length) return;
     S.claiming[a] = true;
     autoRetell(a);
@@ -325,7 +326,7 @@ export default function register(hub) {
       digests: S.digests, retellErr: !!S.retellErr[a], mode: modeOf(), baseOpen: S.ui.baseOpen, more: S.ui.more,
       claiming: !!S.claiming[a], told: S.retellInfo[a] || null,
       // the lines still waiting for a retelling (a failed ask, a core that did not take it): the note says «Обновить» asks again
-      waiting: changed.length, auto: autoOn(),
+      waiting: changed.length, auto: autoOn(), dev: devOn(),
     };
   }
 

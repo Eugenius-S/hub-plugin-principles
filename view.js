@@ -114,11 +114,12 @@ function top(p) {
     <div class="pr-top-row">
       ${ok ? `<span class="pr-sum" id="pr-sum">${size}</span>` : `<span class="pr-sum"></span>`}
       ${ok ? `<span class="pr-seg" role="group" aria-label="Вид строк">${seg("raw", "Как есть")}${seg("plain", "Понятно")}</span>` : ""}
-      ${ok && !p.auto && !asking && p.waiting > 0 ? `<button class="pr-btn" type="button" id="pr-retell" data-act="retell-now">Пересказать (${p.waiting})</button>` : ""}
+      ${ok && p.dev && !p.auto && !asking && p.waiting > 0 ? `<button class="pr-btn" type="button" id="pr-retell" data-act="retell-now">Пересказать (${p.waiting})</button>` : ""}
       <button class="pr-btn" type="button" id="pr-reload" data-act="reload" ${p.reloading ? 'aria-busy="true" disabled' : ""}>${ic("sync")}Обновить</button>
       ${ok ? `<button class="pr-btn pri" type="button" id="pr-fix-all" data-act="fix-open" data-key="${esc(all)}" ${p.forms[all] ? "disabled" : ""}>Сказать агенту</button>` : ""}
     </div>
     ${ok ? `<p class="pr-cap top">Экран только показывает профиль. Что скажешь агенту, получит он сам и внесёт по своим правилам; закреплённое (📌) и правила с эвалами правит agent-dev с перепрогоном эвала. Пересказ простыми словами делает agent-dev, только для строк без пересказа: по кнопке «Пересказать» или сам при открытии, если включена настройка «Пересказывать сам».</p>` : ""}
+    ${ok && !p.dev ? `<p class="pr-cap top" role="status" id="pr-nodev">Пересказ строк и правка закреплённого (📌) идут через сессию agent-dev, а на этом хабе её нет. Нужна такая сессия, тогда здесь появится кнопка «Пересказать».</p>` : ""}
     ${p.done[all] ? sentNote(p.done[all]) : ""}
     ${asking ? `<span class="pr-fix-st" role="status" id="pr-auto-st"><span class="pr-spin" aria-hidden="true"></span>${esc(askText)}</span>`
       : rph ? `<span class="pr-fix-st${rph === "offline" || rph === "error" ? " alert" : ""}" role="status">${STATUS[rph] ? STATUS[rph]() : ""}</span>` : ""}

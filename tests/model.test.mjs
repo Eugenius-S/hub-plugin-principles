@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  AGENT_DEV, CHANNEL, WARN, baseOf, blocksOf, changedLines, classify, dateLabel, digestsOf, display, fixText, headingText,
+  AGENT_DEV, CHANNEL, WARN, baseOf, blocksOf, changedLines, classify, dateLabel, digestsOf, display, fixText, hasAgentDev, headingText,
   isHeading, isPinned, kbOf, matches, ordered, plainText, plural, retellBatches, retellCost, routeOf, sections, sourcesOf,
   trusted, viaAgentDev, warnOf, weightOf,
 } from "../model.js";
@@ -261,4 +261,11 @@ test("retellBatches: the format asks for a weight and tells main from minor", ()
   assert.match(b[0].text, /weight: main/);
   assert.match(b[0].text, /minor, если/);
   assert.ok(b[0].text.length < 20000);
+});
+
+test("hasAgentDev: a hub without an agent-dev session hides the retelling", () => {
+  assert.equal(hasAgentDev([{ name: "writer" }, { name: "agent-dev", state: "idle" }]), true);
+  assert.equal(hasAgentDev([{ name: "writer" }, { name: "agent-dev", state: "removed" }]), false);
+  assert.equal(hasAgentDev([{ name: "writer" }]), false);
+  assert.equal(hasAgentDev(undefined), true);
 });
